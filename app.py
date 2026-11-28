@@ -28,12 +28,37 @@ def _setup() -> bool:
 WINDOWS = [("3m", "3 mo", 3), ("6m", "6 mo", 6), ("12m", "12 mo", 12), ("all", "All", 0)]
 
 
+def _month_so_far() -> tuple[float, str] | None:
+    """Spend for the newest month that has receipts, so the rail is never stale."""
+    frame = data.history()
+    if frame.empty:
+        return None
+    months = frame["purchase_date"].dt.to_period("M")
+    latest = months.max()
+    spend = float(frame.loc[months == latest, "total_price"].sum())
+    return spend, latest.strftime("%b %Y")
+
+
 def _sidebar(user: dict) -> None:
     st.session_state.setdefault("page", "overview")
     st.session_state.setdefault("months", 12)
 
     with st.sidebar:
+        theme.brandmark()
         theme.account(user, data.mode_label())
+
+        so_far = _month_so_far()
+        if so_far is not None:
+            spend, label = so_far
+            budget = user.get("monthly_budget")
+            if budget:
+                left = float(budget) - spend
+                note = (f"of {theme.money(budget, decimals=0)} budget · "
+                        f"<b>{theme.money(abs(left), decimals=0)}</b> "
+                        f"{'left' if left >= 0 else 'over'}")
+            else:
+                note = "No monthly budget yet — set one under <b>You</b>."
+            theme.side_budget(spend, budget, label, note)
 
         theme.side_label("Ledger")
         with st.container(key="navlist"):

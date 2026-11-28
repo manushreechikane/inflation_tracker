@@ -77,7 +77,8 @@ def _aside() -> None:
                 <div><b>A plan, not a dashboard.</b> A budget, a coach, and the
                   three lines that moved.</div>
               </div>
-              {theme._sticker()}
+              <div class="il-auth-cap">Photograph a bill · fix the lines · keep the history</div>
+              {theme.aside_image()}
             </div>
             """),
             unsafe_allow_html=True,
@@ -135,7 +136,11 @@ def render_auth() -> None:
         _aside()
     with middle:
         with st.container(key="authcard"):
-            theme.side_label("Welcome")
+            st.markdown(
+                '<div class="il-auth-kicker">Welcome back</div>'
+                '<div class="il-auth-head">Your ledger, <em>in your name</em>.</div>',
+                unsafe_allow_html=True,
+            )
             choice = st.radio(
                 "Mode", ["Sign in", "Create account"], horizontal=True,
                 label_visibility="collapsed", key="auth_mode",

@@ -8,7 +8,9 @@ ended up printing its own source on screen.
 """
 from __future__ import annotations
 
+import base64 as _base64
 import html as _html
+import os as _os
 
 import streamlit as st
 
@@ -31,6 +33,23 @@ TEAL = RUST
 UP = RUST
 DOWN = SAGE
 
+_ASSET_DIR = _os.path.join(_os.path.dirname(_os.path.dirname(__file__)), "assets")
+
+
+def _data_uri(name: str) -> str:
+    """Inline a bundled asset as a data URI so it travels with the markup."""
+    path = _os.path.join(_ASSET_DIR, name)
+    try:
+        with open(path, "rb") as handle:
+            payload = _base64.b64encode(handle.read()).decode("ascii")
+    except OSError:
+        return ""
+    mime = "image/jpeg" if name.lower().endswith((".jpg", ".jpeg")) else "image/png"
+    return f"data:{mime};base64,{payload}"
+
+_HERO_STILL = _data_uri("hero-still.jpg")
+_AUTH_STILL = _data_uri("auth-still.jpg")
+
 CSS = """
 <style>
 @import url('https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght,SOFT,WONK@9..144,400..900,0..100,0..1&family=Inter:wght@400;500;600&display=swap');
@@ -50,10 +69,19 @@ CSS = """
 }
 
 .stApp, [data-testid="stAppViewContainer"] {
-  background: var(--paper) !important;
+  background:
+    radial-gradient(1200px 600px at 85% -10%, rgba(205,194,230,0.45), transparent 60%),
+    radial-gradient(900px 500px at -10% 110%, rgba(180,64,30,0.10), transparent 60%),
+    var(--paper) !important;
   color: var(--ink);
   font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
   font-feature-settings: "tnum" 1;
+}
+/* a whisper of paper grain over the whole sheet */
+[data-testid="stAppViewContainer"]::after {
+  content: ""; position: fixed; inset: 0; pointer-events: none; z-index: 9998;
+  opacity: 0.03; mix-blend-mode: multiply;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='g'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='160' height='160' filter='url(%23g)'/%3E%3C/svg%3E");
 }
 [data-testid="stHeader"] { background: transparent !important; height: 0; }
 [data-testid="stToolbar"], [data-testid="stToolbarActions"], [data-testid="stMainMenu"],
@@ -217,6 +245,35 @@ hr { border-color: var(--line); }
   color: var(--muted); font-size: 0.74rem; line-height: 1.5;
 }
 .il-side-foot b { color: var(--ink); font-weight: 500; }
+.il-brandmark {
+  font-family: 'Fraunces', Georgia, serif; font-variation-settings: "SOFT" 80, "WONK" 1;
+  font-size: 1.02rem; font-weight: 700; letter-spacing: -0.03em; line-height: 1;
+  margin: 0 0 0.75rem;
+}
+.il-brandmark em { font-style: normal; color: var(--rust); }
+.il-side-card {
+  background: rgba(255,253,248,0.74); border: 1px solid var(--line);
+  border-radius: 18px; padding: 0.8rem 0.95rem 0.85rem; margin: 0.85rem 0 0.15rem;
+  box-shadow: 0 10px 22px -18px rgba(47,42,32,0.5);
+}
+.il-side-card-label {
+  font-size: 0.58rem; letter-spacing: 0.16em; text-transform: uppercase; color: var(--muted);
+}
+.il-side-card-value {
+  font-family: 'Fraunces', Georgia, serif; font-size: 1.22rem; font-weight: 600;
+  letter-spacing: -0.02em; margin-top: 0.15rem; color: var(--ink);
+}
+.il-side-bar {
+  height: 6px; border-radius: 999px; background: rgba(47,42,32,0.1);
+  margin: 0.55rem 0 0.42rem; overflow: hidden;
+}
+.il-side-bar i {
+  display: block; height: 100%; border-radius: 999px;
+  background: linear-gradient(90deg, var(--sage), var(--rust));
+  animation: il-grow 700ms cubic-bezier(.2,.75,.25,1) both; transform-origin: left center;
+}
+.il-side-card-note { font-size: 0.69rem; color: var(--muted); line-height: 1.4; }
+.il-side-card-note b { color: var(--ink); font-weight: 600; }
 
 /* ---------------- buttons ---------------- */
 .stButton button, .stDownloadButton button, .stFormSubmitButton button {
@@ -235,13 +292,23 @@ hr { border-color: var(--line); }
 .st-key-navlist button[kind="primary"] {
   animation: il-pop 320ms cubic-bezier(.2,.75,.25,1) both;
 }
-[data-testid="stBaseButton-primary"], .stButton button[kind="primary"] {
+[data-testid="stBaseButton-primary"], [data-testid="stBaseButton-primaryFormSubmit"],
+.stButton button[kind="primary"] {
   background: var(--rust) !important; border-color: var(--rust) !important;
   color: #FFF4EA !important;
+  box-shadow: 0 8px 18px -10px rgba(180,64,30,0.7);
 }
-[data-testid="stBaseButton-primary"]:hover, .stButton button[kind="primary"]:hover {
+[data-testid="stBaseButton-primary"]:hover, [data-testid="stBaseButton-primaryFormSubmit"]:hover,
+.stButton button[kind="primary"]:hover {
   background: #98351A !important; border-color: #98351A !important; color: #FFF4EA !important;
+  transform: translateY(-1px);
 }
+[data-testid="stBaseButton-primaryFormSubmit"] p { color: #FFF4EA !important; }
+/* forms sit inside their own card; a second frame inside it is noise */
+[data-testid="stForm"] {
+  border: 0 !important; padding: 0 !important; background: transparent !important;
+}
+[data-testid="stForm"] [data-testid="stFormSubmitButton"] button { min-height: 2.55rem; }
 [data-testid="stSidebar"] [data-testid="stBaseButton-secondary"],
 [data-testid="stSidebar"] .stButton button[kind="secondary"] {
   background: transparent !important; border-color: transparent !important;
@@ -251,7 +318,7 @@ hr { border-color: var(--line); }
 }
 
 /* sidebar navigation: stacked pills, left aligned */
-[data-testid="stSidebar"] [data-testid="stVerticalBlock"] { gap: 0.45rem; }
+[data-testid="stSidebar"] [data-testid="stVerticalBlock"] { gap: 0.22rem; }
 [data-testid="stSidebar"] [data-testid="stElementContainer"] { margin-bottom: 0 !important; }
 .st-key-navlist [data-testid="stVerticalBlock"],
 .st-key-windowgrid [data-testid="stVerticalBlock"],
@@ -281,9 +348,17 @@ hr { border-color: var(--line); }
 /* ---------------- hero ---------------- */
 .il-hero {
   position: relative; overflow: hidden;
-  background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius);
+  background:
+    linear-gradient(135deg, rgba(255,253,248,0.95), rgba(243,231,210,0.7)),
+    var(--panel);
+  border: 1px solid var(--line); border-radius: var(--radius);
   padding: 2.1rem 2.3rem 2rem; margin: 1.1rem 0 1.3rem;
+  box-shadow:
+    0 1px 0 rgba(255,255,255,0.6) inset,
+    0 18px 40px -24px rgba(47,42,32,0.35),
+    0 6px 16px -12px rgba(47,42,32,0.18);
   animation: il-rise 620ms cubic-bezier(.2,.75,.25,1) both;
+  padding-right: 15rem;
 }
 .il-hero::before {
   content: ""; position: absolute; right: -70px; top: -110px; width: 330px; height: 330px;
@@ -310,6 +385,19 @@ hr { border-color: var(--line); }
 .il-hero-note { color: var(--ink); font-size: 0.98rem; line-height: 1.5; max-width: 26rem; }
 .il-hero-sub { margin-top: 0.6rem; color: var(--muted); font-size: 0.92rem; }
 .il-hero-sub b { color: var(--ink); font-weight: 600; }
+.il-hero-facts {
+  display: flex; flex-wrap: wrap; gap: 0.35rem 1.6rem; margin-top: 1.25rem;
+  padding-top: 0.85rem; border-top: 1px dashed rgba(47,42,32,0.18);
+  position: relative; z-index: 1;
+}
+.il-hero-fact { display: flex; flex-direction: column; gap: 0.1rem; }
+.il-hero-fact span {
+  font-size: 0.6rem; letter-spacing: 0.14em; text-transform: uppercase; color: var(--muted);
+}
+.il-hero-fact b {
+  font-family: 'Fraunces', Georgia, serif; font-weight: 600; font-size: 0.98rem;
+  letter-spacing: -0.01em; color: var(--ink);
+}
 
 .il-sticker {
   position: absolute; right: 2.4rem; top: 50%; transform: translateY(-50%);
@@ -317,19 +405,43 @@ hr { border-color: var(--line); }
   animation: il-tilt 11s ease-in-out infinite;
 }
 @media (max-width: 780px) { .il-sticker { display: none; } }
+.il-sticker--photo {
+  position: absolute; right: 1.9rem; top: 50%; transform: translateY(-50%);
+  width: 190px; height: 190px; object-fit: cover;
+  background: var(--panel); border-radius: 14px;
+  border: 9px solid #FFFDF8;
+  box-shadow: 0 22px 44px -22px rgba(47,42,32,0.55), 0 2px 6px rgba(47,42,32,0.12);
+  rotate: -2.5deg;
+  transition: rotate 260ms ease, transform 260ms ease;
+}
+.il-hero:hover .il-sticker--photo { rotate: 0deg; transform: translateY(-50%) scale(1.02); }
+.il-sticker--photo::after { content: none; }
+@keyframes il-fadein { from { opacity: 0; } to { opacity: 1; } }
+@media (max-width: 980px) {
+  .il-hero { padding-right: 2.3rem; }
+  .il-sticker--photo { display: none; }
+}
 
 /* ---------------- metric band ---------------- */
 .il-kpis {
   display: grid; grid-template-columns: repeat(4, 1fr);
-  background: var(--lilac-soft); border-radius: var(--radius);
+  background:
+    linear-gradient(180deg, rgba(230,223,244,0.9), rgba(205,194,230,0.55));
+  border: 1px solid rgba(205,194,230,0.6);
+  border-radius: var(--radius);
   padding: 0.3rem 0.5rem; margin: 0 0 1.7rem;
+  box-shadow: 0 12px 30px -20px rgba(47,42,32,0.35);
+  backdrop-filter: blur(6px);
 }
 .il-kpi {
   padding: 1.15rem 1.35rem; border-right: 1px solid rgba(47,42,32,0.14);
   animation: il-rise 520ms cubic-bezier(.2,.75,.25,1) both;
-  transition: background 180ms ease;
+  transition: background 180ms ease, transform 180ms ease;
+  border-radius: 0;
 }
-.il-kpi:hover { background: rgba(255,253,248,0.45); }
+.il-kpi:hover { background: rgba(255,253,248,0.6); transform: translateY(-2px); }
+.il-kpi:first-child { border-radius: calc(var(--radius) - 6px) 0 0 calc(var(--radius) - 6px); }
+.il-kpi:last-child { border-radius: 0 calc(var(--radius) - 6px) calc(var(--radius) - 6px) 0; }
 .il-kpi:nth-child(2) { animation-delay: 70ms; }
 .il-kpi:nth-child(3) { animation-delay: 140ms; }
 .il-kpi:nth-child(4) { animation-delay: 210ms; }
@@ -352,18 +464,29 @@ hr { border-color: var(--line); }
 
 /* ---------------- sections ---------------- */
 .il-section {
-  display: flex; align-items: baseline; gap: 0.9rem; flex-wrap: wrap;
+  display: flex; align-items: baseline; gap: 0.75rem; flex-wrap: wrap;
   margin: 2.1rem 0 0.35rem;
   animation: il-rise 440ms cubic-bezier(.2,.75,.25,1) both;
+}
+.il-section-n {
+  font-family: 'Fraunces', Georgia, serif; font-size: 0.72rem; font-weight: 600;
+  letter-spacing: 0.04em; color: var(--rust); align-self: center;
+  border: 1px solid rgba(180,64,30,0.35); border-radius: 999px;
+  padding: 0.08rem 0.4rem; line-height: 1.3;
 }
 .il-section-title {
   font-family: 'Fraunces', Georgia, serif;
   font-variation-settings: "SOFT" 70, "WONK" 1, "opsz" 100;
-  font-weight: 600; font-size: 1.32rem; letter-spacing: -0.015em; color: var(--ink);
+  font-weight: 600; font-size: 1.42rem; letter-spacing: -0.018em; color: var(--ink);
 }
-.il-section-kicker { font-size: 0.76rem; color: var(--muted); }
+.il-section-kicker {
+  font-size: 0.64rem; letter-spacing: 0.15em; text-transform: uppercase;
+  color: var(--muted); border-left: 2px solid var(--rust); padding-left: 0.55rem;
+  line-height: 1.2;
+}
 .il-rule {
-  height: 1px; background: var(--line); margin: 0.5rem 0 1rem;
+  height: 1px; margin: 0.55rem 0 1.05rem;
+  background: linear-gradient(to right, rgba(47,42,32,0.28), var(--line) 22%, var(--line) 70%, transparent);
   transform-origin: left center; animation: il-grow 620ms cubic-bezier(.2,.75,.25,1) both;
 }
 
@@ -473,6 +596,11 @@ div[data-testid="stRadio"] label[data-selected="true"] {
   background: var(--ink) !important; border-color: var(--ink);
 }
 div[data-testid="stRadio"] label:has(input:checked) p,
+div[data-testid="stRadio"] label:has(input:checked) div,
+div[data-testid="stRadio"] label:has(input:checked) span {
+  color: var(--paper) !important;
+}
+div[data-testid="stRadio"] label:has(input:checked) p,
 div[data-testid="stRadio"] label[data-selected="true"] p { color: var(--paper) !important; }
 /* hide only the inline radio dot, never the text wrapper */
 div[data-testid="stRadio"] label > div > div:first-child { display: none !important; }
@@ -526,7 +654,7 @@ div[data-testid="stRadio"] label p { font-size: 0.86rem; margin: 0 !important; c
 .il-auth-aside {
   position: relative; overflow: hidden; background: var(--panel);
   border: 1px solid var(--line); border-radius: var(--radius);
-  padding: 2.2rem 2rem; min-height: 30rem;
+  padding: 2.2rem 2rem 0; min-height: 30rem;
   animation: il-rise 620ms cubic-bezier(.2,.75,.25,1) both;
 }
 .il-auth-aside::before {
@@ -548,6 +676,30 @@ div[data-testid="stRadio"] label p { font-size: 0.86rem; margin: 0 !important; c
   right: 20px; bottom: 18px; top: auto; transform: none; width: 118px; height: 118px;
   opacity: 0.95;
 }
+.il-auth-photo {
+  position: relative; z-index: 2; display: block;
+  width: calc(100% + 4rem) !important; max-width: none !important;
+  min-height: 15rem; margin: 1.5rem -2rem 0;
+  aspect-ratio: 16 / 9; object-fit: cover;
+  border-radius: 0 0 calc(var(--radius) - 1px) calc(var(--radius) - 1px);
+  box-shadow: 0 -14px 30px -22px rgba(47,42,32,0.5);
+  animation: il-fadein 900ms 140ms ease both;
+}
+.il-auth-kicker {
+  font-size: 0.64rem; letter-spacing: 0.18em; text-transform: uppercase;
+  color: var(--rust); margin-bottom: 0.35rem;
+}
+.il-auth-cap {
+  position: relative; z-index: 2; margin-top: 1.4rem; font-size: 0.68rem;
+  letter-spacing: 0.13em; text-transform: uppercase; color: var(--muted);
+}
+.il-auth-head {
+  font-family: 'Fraunces', Georgia, serif;
+  font-variation-settings: "SOFT" 80, "WONK" 1, "opsz" 80;
+  font-size: 1.5rem; font-weight: 600; letter-spacing: -0.02em; line-height: 1.1;
+  margin: 0.15rem 0 0.9rem;
+}
+.il-auth-head em { font-style: normal; color: var(--rust); }
 @media (max-width: 780px) { .il-auth-aside { min-height: 0; padding: 1.5rem 1.3rem; } }
 
 .st-key-authcard {
@@ -677,6 +829,9 @@ def _blk(markup: str) -> str:
 
 
 def apply() -> None:
+    # Section numbering restarts on every script run, so it reads as an index
+    # down the page rather than as something that keeps counting up.
+    st.session_state["_section_n"] = 0
     st.markdown(CSS, unsafe_allow_html=True)
 
 
@@ -782,6 +937,26 @@ def account(user: dict, mode_label: str) -> None:
     )
 
 
+def brandmark() -> None:
+    st.markdown('<div class="il-brandmark">Inflation<em>Lens</em></div>', unsafe_allow_html=True)
+
+
+def side_budget(spend: float, budget: float | None, label: str, note: str) -> None:
+    """A small ledger card in the rail: the month so far against the budget."""
+    percent = 0.0 if not budget else max(0.0, min(100.0, spend / float(budget) * 100))
+    st.markdown(
+        _blk(f"""
+        <div class="il-side-card">
+          <div class="il-side-card-label">{esc(label)}</div>
+          <div class="il-side-card-value">{esc(money(spend, decimals=0))}</div>
+          <div class="il-side-bar"><i style="width:{percent:.1f}%"></i></div>
+          <div class="il-side-card-note">{note}</div>
+        </div>
+        """),
+        unsafe_allow_html=True,
+    )
+
+
 def side_label(text: str) -> None:
     st.markdown(f'<div class="il-side-label">{esc(text)}</div>', unsafe_allow_html=True)
 
@@ -791,9 +966,12 @@ def side_foot(markup: str) -> None:
 
 
 def section(title: str, kicker: str = "") -> None:
+    number = int(st.session_state.get("_section_n") or 0) + 1
+    st.session_state["_section_n"] = number
     st.markdown(
         _blk(f"""
         <div class="il-section">
+          <span class="il-section-n">{number:02d}</span>
           <span class="il-section-title">{esc(title)}</span>
           <span class="il-section-kicker">{esc(kicker)}</span>
         </div>
@@ -804,7 +982,12 @@ def section(title: str, kicker: str = "") -> None:
 
 
 def _sticker() -> str:
-    """A printed sticker: ring of type around a receipt mark."""
+    """A printed sticker: a photo still-life, falling back to the SVG mark."""
+    if _HERO_STILL:
+        return (
+            f'<img class="il-sticker il-sticker--photo" src="{_HERO_STILL}" '
+            f'alt="" aria-hidden="true">'
+        )
     return (
         '<svg class="il-sticker" viewBox="0 0 132 132" aria-hidden="true">'
         '<defs><path id="il-circle" d="M66,66 m-46,0 a46,46 0 1,1 92,0 a46,46 0 1,1 -92,0"/></defs>'
@@ -821,7 +1004,22 @@ def _sticker() -> str:
     )
 
 
-def hero(kicker: str, value: str, note: str, sub: str = "", unit: str = "%") -> None:
+def aside_image() -> str:
+    """Illustration for the sign-in aside, falling back to the sticker mark."""
+    if _AUTH_STILL:
+        return f'<img class="il-auth-photo" src="{_AUTH_STILL}" alt="" aria-hidden="true">'
+    return _sticker()
+
+
+def hero(kicker: str, value: str, note: str, sub: str = "", unit: str = "%",
+         facts: list[tuple[str, str]] | None = None) -> None:
+    strip = ""
+    if facts:
+        cells = "".join(
+            f'<div class="il-hero-fact"><span>{esc(label)}</span><b>{esc(text)}</b></div>'
+            for label, text in facts
+        )
+        strip = f'<div class="il-hero-facts">{cells}</div>'
     st.markdown(
         _blk(f"""
         <div class="il-hero">
@@ -831,6 +1029,7 @@ def hero(kicker: str, value: str, note: str, sub: str = "", unit: str = "%") -> 
             {_SQUIGGLE}
             <div class="il-hero-note">{note}</div>
             {f'<div class="il-hero-sub">{sub}</div>' if sub else ''}
+            {strip}
           </div>
           {_sticker()}
         </div>

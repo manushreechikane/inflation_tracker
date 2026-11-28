@@ -106,11 +106,18 @@ def page_overview() -> None:
         round(float(official.iloc[-1]["index"]) - 100, 1) if not official.empty else None
     )
 
+    facts = [
+        ("Receipts", str(receipts_total)),
+        ("Products", str(products)),
+        ("Spent", theme.compact_money(spend)),
+        ("First month", theme.month_label(first_month) if first_month else "—"),
+    ]
+
     if change is None:
         theme.hero(
             "Your basket", "—",
             f"Tracking {products} products. A second month of receipts unlocks the change.",
-            unit="",
+            unit="", facts=facts,
         )
     else:
         span = f"{theme.month_label(first_month)} → {theme.month_label(last_month)}"
@@ -127,7 +134,7 @@ def page_overview() -> None:
             f"Your basket · {span}",
             f"{change:+.1f}",
             f"Inflation across the {products} products you buy, weighted by what you spend on each.",
-            sub=comparison,
+            sub=comparison, facts=facts,
         )
 
     movers = inflation.head(1)
@@ -580,6 +587,15 @@ def page_cpi() -> None:
             + (' <span class="il-chip il-chip--sample">sample data</span>' if is_sample else "")
             if official_change is not None else "No official series available yet."
         ),
+        facts=[
+            ("Your basket", theme.signed(personal_change)),
+            ("Official CPI", theme.signed(official_change)),
+            ("Gap", theme.signed(
+                round(personal_change - official_change, 1)
+                if personal_change is not None and official_change is not None else None
+            )),
+            ("Months compared", str(int(index["month"].nunique()))),
+        ],
     )
 
     st.plotly_chart(

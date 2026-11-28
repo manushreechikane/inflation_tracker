@@ -58,9 +58,19 @@ def index_chart(personal: pd.DataFrame, official: pd.DataFrame | None = None,
         return _frame(fig, height)
 
     months = [month_label(month).split()[0] for month in personal["month"]]
+    low = float(personal["index"].min())
+    high = float(personal["index"].max())
+    pad = max((high - low) * 0.22, 1.5)
+    # A soft wash under your line only: the official series stays a bare dotted
+    # reference so the two never compete for attention.
+    fig.add_trace(go.Scatter(
+        x=months, y=[low - pad] * len(months), mode="lines",
+        line=dict(width=0), showlegend=False, hoverinfo="skip",
+    ))
     fig.add_trace(go.Scatter(
         x=months, y=personal["index"], mode="lines",
         line=dict(color=RUST, width=3.2, shape="spline", smoothing=0.35),
+        fill="tonexty", fillcolor="rgba(180,64,30,0.09)",
         name="Your basket",
         hovertemplate="Your basket: %{y:.1f}<extra></extra>",
     ))
@@ -86,13 +96,14 @@ def index_chart(personal: pd.DataFrame, official: pd.DataFrame | None = None,
     _end_label(fig, months[-1], float(personal["index"].iloc[-1]),
                "your basket", RUST)
 
-    fig.add_hline(y=100, line=dict(color=LINE, width=1))
+    fig.add_hline(y=100, line=dict(color="rgba(47,42,32,0.22)", width=1, dash="dash"))
     values = list(personal["index"])
     if official is not None and not official.empty:
         values += list(official["index"])
     low, high = min(values), max(values)
     pad = max((high - low) * 0.22, 1.5)
-    fig.update_yaxes(range=[low - pad, high + pad])
+    fig.update_yaxes(range=[low - pad, high + pad], showgrid=True,
+                     gridcolor="rgba(47,42,32,0.06)", gridwidth=1)
     fig.update_xaxes(range=[-0.4, len(months) + 2.2])
     return _frame(fig, height)
 
@@ -107,7 +118,7 @@ def movers_chart(movers: pd.DataFrame, height: int | None = None) -> go.Figure:
     colors = [RUST if value > 0 else SAGE for value in frame["change_pct"]]
     fig.add_trace(go.Bar(
         x=frame["change_pct"], y=frame["label"], orientation="h",
-        marker=dict(color=colors, line=dict(width=0)),
+        marker=dict(color=colors, line=dict(width=0), cornerradius=8),
         text=[f"{value:+.1f}%" for value in frame["change_pct"]],
         textposition="outside",
         textfont=dict(family=FONT, size=11, color=INK),
@@ -116,7 +127,7 @@ def movers_chart(movers: pd.DataFrame, height: int | None = None) -> go.Figure:
     ))
     peak = float(frame["change_pct"].abs().max() or 1)
     low = min(0.0, float(frame["change_pct"].min()))
-    fig.update_xaxes(range=[low - peak * 0.05, peak * 1.32], showticklabels=False, showline=False)
+    fig.update_xaxes(range=[low - peak * 0.05, peak * 1.55], showticklabels=False, showline=False)
     fig.update_yaxes(tickfont=dict(size=11.5, color=INK), automargin=True)
     height = height or max(220, 40 * len(frame) + 36)
     fig = _frame(fig, height)
@@ -135,7 +146,7 @@ def spend_chart(monthly: pd.DataFrame, height: int = 220) -> go.Figure:
     fig.add_trace(go.Bar(
         x=[month_label(month).split()[0] for month in monthly["month"]],
         y=spends,
-        marker=dict(color=colors, line=dict(width=0)),
+        marker=dict(color=colors, line=dict(width=0), cornerradius=6),
         hovertemplate="%{x}: %{y:,.0f}<extra></extra>",
         width=0.6,
     ))
@@ -173,17 +184,22 @@ def category_chart(breakdown: pd.DataFrame, height: int = 260) -> go.Figure:
     colors = [RUST if value > 0 else SAGE for value in frame["change_pct"]]
     fig.add_trace(go.Bar(
         x=frame["change_pct"], y=frame["category"], orientation="h",
-        marker=dict(color=colors, line=dict(width=0)),
+        marker=dict(color=colors, line=dict(width=0), cornerradius=8),
         text=[f"{value:+.1f}%" for value in frame["change_pct"]],
         textposition="outside",
         textfont=dict(family=FONT, size=11, color=INK),
+        cliponaxis=False,
         hovertemplate="%{y}: %{x:+.1f}%<extra></extra>",
         width=0.55,
     ))
-    fig.update_xaxes(showticklabels=False)
+    peak = float(frame["change_pct"].abs().max() or 1)
+    low = min(0.0, float(frame["change_pct"].min()))
+    # Negative bars carry their label on the left, so the axis needs that room.
+    fig.update_xaxes(range=[low - peak * 0.55, peak * 1.55], showticklabels=False,
+                     showline=False)
     fig.update_yaxes(tickfont=dict(size=11.5, color=INK), automargin=True)
     fig = _frame(fig, height)
-    fig.update_layout(margin=dict(l=10, r=34, t=8, b=10))
+    fig.update_layout(margin=dict(l=10, r=18, t=8, b=10))
     return fig
 
 
