@@ -25,8 +25,8 @@ from modules.analytics.analytics import (
 )
 from modules.external_data.cpi import BLS_SERIES, fetch_bls, parse_cpi_csv
 from modules.receipt_processing.receipt_processor import (
-    ocr_lines_from_bytes,
     parse_pack,
+    parse_receipt_images,
     parse_receipt_lines,
 )
 from modules.receipt_processing.sample_receipts import SAMPLE_NAMES, render_sample
@@ -200,8 +200,25 @@ def page_overview() -> None:
 # --------------------------------------------------------------------------- #
 
 @st.cache_data(show_spinner="Reading the receipt…")
-def _parse_cached(name: str, blob: bytes) -> dict:
-    return parse_receipt_lines(ocr_lines_from_bytes(name, blob))
+def _parse_cached(files: tuple[tuple[str, bytes], ...]) -> dict:
+    return parse_receipt_images(list(files))
+
+
+def _reading_word(*scores) -> str:
+    """A word, not a percentage: a number would imply a precision OCR lacks."""
+    measured = [float(score) for score in scores if score is not None]
+    if not measured:
+        return "—"
+    lowest = min(measured)
+    if lowest >= 82:
+        return "High"
+    if lowest >= 55:
+        return "Medium"
+    return "Low"
+
+
+_STATUS_WORDS = {"ok": "Read", "unreadable": "Unclear", "absent": "Not in the photo"}
+_WORD_FOR_LEVEL = {"high": "High", "medium": "Medium", "low": "Low", "unmeasured": "—"}
 
 
 def page_scan() -> None:
@@ -217,46 +234,135 @@ def page_scan() -> None:
         horizontal=True, label_visibility="collapsed", key="scan_source",
     )
 
-    payload: tuple[str, bytes] | None = None
+    payloads: list[tuple[str, bytes]] = []
     if source == "Try a sample":
         choice = st.selectbox(
             "Sample receipt", list(SAMPLE_NAMES),
             format_func=lambda key: SAMPLE_NAMES[key], key="scan_sample",
         )
-        payload = (f"{choice}.png", render_sample(choice))
+        payloads = [(f"{choice}.png", render_sample(choice))]
     else:
-        upload = st.file_uploader(
+        uploads = st.file_uploader(
             "Receipt", type=["jpg", "jpeg", "png", "pdf"], key="scan_upload",
-            label_visibility="collapsed",
+            accept_multiple_files=True, label_visibility="collapsed",
         )
-        if upload is not None:
-            payload = (upload.name, upload.getvalue())
+        if uploads:
+            payloads = [(upload.name, upload.getvalue()) for upload in uploads]
 
-    if payload is None:
+    if not payloads:
         theme.steps([
-            ("Photograph the whole bill",
-             "Get the store name, the date and the total line in frame. The total is used "
-             "as a checksum against the items."),
+            ("Photograph whatever you have",
+             "A receipt can be cropped, folded or shot at an angle. Get the store name, the "
+             "date and the total if you can — the total is used as a checksum."),
+            ("Missing a part? add a second photo",
+             "Upload another photo of the same receipt and the two are merged. Lines that "
+             "appear in both photos are counted once."),
             ("Fix what the reader guessed",
-             "Every line is editable before it is saved. Names you correct are remembered "
-             "for the next receipt from that shop."),
-            ("Watch your own index",
-             "Prices are weighted by what you actually spend, then compared with official "
-             "CPI on the same axis."),
+             "Every line is editable before it is saved, and anything uncertain is marked. "
+             "Names you correct are remembered for the next receipt from that shop."),
         ])
         return
 
-    name, blob = payload
-    if len(blob) > settings.MAX_UPLOAD_BYTES:
-        st.error(f"That file is larger than {settings.MAX_UPLOAD_MB} MB.")
+    oversized = [name for name, blob in payloads if len(blob) > settings.MAX_UPLOAD_BYTES]
+    if oversized:
+        st.error(f"{oversized[0]} is larger than {settings.MAX_UPLOAD_MB} MB.")
         return
 
     try:
-        parsed = _parse_cached(name, blob)
+        parsed = _parse_cached(tuple(payloads))
     except Exception as exc:
         st.error(f"Could not read that receipt: {exc}")
         parsed = parse_receipt_lines([])
 
+    confidence = parsed["confidence"]
+    validation = parsed["validation"]
+    review = set(parsed.get("review_fields") or [])
+    sections = parsed.get("sections") or {}
+
+    if len(payloads) == 1:
+        file_name, blob = payloads[0]
+        if file_name.lower().endswith(".pdf"):
+            theme.empty("PDF receipt", file_name)
+        else:
+            st.image(blob, caption=file_name, width=520)
+    else:
+        columns = st.columns(min(len(payloads), 3), gap="small")
+        for index, (file_name, blob) in enumerate(payloads):
+            with columns[index % len(columns)]:
+                if file_name.lower().endswith(".pdf"):
+                    theme.empty("PDF receipt", file_name)
+                else:
+                    st.image(blob, caption=file_name, use_container_width=True)
+        theme.note(
+            f"<b>{len(payloads)} photos</b> of this receipt were merged. A line that appears "
+            "in more than one photo is counted once."
+        )
+
+    theme.section("How the reading went", "four separate readings")
+    readings = pd.DataFrame([
+        {
+            "Field": label,
+            "Reading": _WORD_FOR_LEVEL.get(entry["level"], entry["level"]),
+            "What that means": entry["reason"],
+        }
+        for label, entry in (
+            ("Product names", confidence["name"]),
+            ("Line prices", confidence["price"]),
+            ("Receipt total", confidence["total"]),
+            ("Whole photo", confidence["overall"]),
+        )
+    ])
+    st.dataframe(
+        readings, hide_index=True, use_container_width=True,
+        column_config={
+            "Field": st.column_config.TextColumn("Field", width="small"),
+            "Reading": st.column_config.TextColumn("Reading", width="small"),
+            "What that means": st.column_config.TextColumn("What that means", width="large"),
+        },
+    )
+
+    if parsed.get("photo_notes"):
+        with st.expander("What was corrected in the photo"):
+            for note in parsed["photo_notes"]:
+                st.markdown(f"- {note}")
+
+    if sections:
+        with st.expander("Parts of the receipt"):
+            parts = pd.DataFrame([
+                {
+                    "Part": part.title(),
+                    "In this photo": _STATUS_WORDS.get(state["status"], state["status"]),
+                    "Detail": state.get("detail") or "",
+                }
+                for part, state in sections.items()
+            ])
+            st.dataframe(parts, hide_index=True, use_container_width=True)
+            if parsed.get("missing"):
+                theme.note(
+                    "Not in the photo: <b>" + ", ".join(parsed["missing"]) +
+                    "</b>. Nothing was invented for those — add another photo of that part "
+                    "if you want it included."
+                )
+
+    unreadable = parsed.get("unreadable_lines") or []
+    if unreadable:
+        with st.expander(f"{len(unreadable)} line(s) had money but no readable name"):
+            for line in unreadable[:12]:
+                st.markdown(f"`{theme.esc(line['line'])}` — {line['reason']}")
+
+    if validation["flags"]:
+        for check in validation["checks"]:
+            if check["status"] == "ok":
+                continue
+            theme.alert(
+                "Check this before saving" if check["status"] == "warn"
+                else "This cannot be saved unconfirmed",
+                theme.esc(check["detail"]),
+            )
+    else:
+        theme.note("The lines, the subtotal, the tax and the total all agree.")
+
+    theme.section("Check the lines", "everything here is editable")
     items = parsed["items"] or [{
         "ocr_product_name": "", "quantity": 1.0, "ocr_total_price": 0.0,
         "package_size": None, "package_unit": None, "category": "Other",
@@ -268,71 +374,88 @@ def page_scan() -> None:
         "Line price": float(item.get("ocr_total_price") or 0),
         "Pack": pack_label(item.get("package_size"), item.get("package_unit")),
         "Category": item.get("category") or "Other",
-        "OCR": item.get("ocr_confidence"),
+        "Read": _reading_word(
+            item.get("ocr_name_confidence"), item.get("ocr_price_confidence")
+        ),
+        "Check": "⚠" if item.get("needs_review") else "",
     } for item in items])
 
-    left, right = st.columns([0.8, 1.2], gap="large")
-    with left:
-        if name.lower().endswith(".pdf"):
-            theme.empty("PDF receipt", "Parsed from the document's pages.")
-        else:
-            st.image(blob, use_container_width=True)
-        if parsed["ocr_confidence"] is not None:
-            theme.note(f"Average OCR confidence: <b>{parsed['ocr_confidence']:.0f}%</b>")
-        uncertain = [item for item in parsed["items"]
-                     if item.get("ocr_confidence") is not None and item["ocr_confidence"] < 65]
-        if uncertain:
-            with st.expander(f"{len(uncertain)} lines to double-check"):
-                for item in uncertain:
-                    st.markdown(
-                        f"`{theme.esc(item['ocr_line_text'])}` — "
-                        f"{item['ocr_confidence']:.0f}% · read as **{theme.esc(item['ocr_product_name'])}** "
-                        f"at {theme.money(item['ocr_total_price'])}"
-                    )
+    stored_total = parsed["receipt_total"] or parsed["items_total"]
+    with st.form("receipt_form", clear_on_submit=False):
+        store_col, date_col, total_col = st.columns(3)
+        store = store_col.text_input(
+            "Store" + (" ⚠" if "store" in review else ""),
+            value=parsed["store_name"] or "",
+        )
+        purchase_date = date_col.date_input(
+            "Purchase date" + (" ⚠" if "date" in review else ""),
+            value=parsed["purchase_date"] or date.today(),
+        )
+        receipt_total = total_col.number_input(
+            f"Receipt total ({theme.currency_symbol()})"
+            + (" ⚠" if "total" in review else ""),
+            min_value=0.0, value=float(stored_total or 0), step=1.0,
+        )
+        subtotal_col, tax_col, discount_col = st.columns(3)
+        subtotal_col.number_input(
+            "Subtotal" + (" ⚠" if "subtotal" in review else ""),
+            min_value=0.0, value=float(parsed.get("subtotal") or 0.0), step=1.0,
+            help="Used only to check the lines; the total is what gets saved.",
+        )
+        tax_col.number_input(
+            "Tax", min_value=0.0, value=float(parsed.get("tax_total") or 0.0), step=1.0,
+        )
+        discount_col.number_input(
+            "Discount", min_value=0.0,
+            value=float(parsed.get("discount_total") or 0.0), step=1.0,
+        )
 
-    with right:
-        gap = parsed["line_item_gap"]
-        if gap is not None and abs(gap) > 0.05:
-            theme.alert(
-                "The lines do not add up to the printed total",
-                f"Items sum to {theme.money(parsed['items_total'])} but the receipt says "
-                f"{theme.money(parsed['receipt_total'])}. Check for a missing line or a discount.",
-            )
+        st.caption(
+            "⚠ marks a line the reader was unsure about. Names, quantities and prices are "
+            "all editable; blank rows are ignored when you save."
+        )
+        edited = st.data_editor(
+            rows,
+            hide_index=True,
+            num_rows="dynamic",
+            use_container_width=True,
+            disabled=["Read", "Check"],
+            key=f"items_{'_'.join(name for name, _ in payloads)}",
+            column_config={
+                "Product": st.column_config.TextColumn("Product", width="large"),
+                "Qty": st.column_config.NumberColumn("Qty", min_value=0.0, step=1.0),
+                "Line price": st.column_config.NumberColumn(
+                    f"Line price ({theme.currency_symbol()})", min_value=0.0, format="%.2f"
+                ),
+                "Pack": st.column_config.TextColumn("Pack", help="500 ml, 1 kg, 6 pcs"),
+                "Category": st.column_config.SelectboxColumn(
+                    "Category", options=GROCERY_CATEGORIES
+                ),
+                "Read": st.column_config.TextColumn(
+                    "Read", width="small", help="Confidence for this line"
+                ),
+                "Check": st.column_config.TextColumn(
+                    "Check", width="small", help="⚠ = needs a look"
+                ),
+            },
+        )
 
-        stored_total = parsed["receipt_total"] or parsed["items_total"]
-        with st.form("receipt_form", clear_on_submit=False):
-            store = st.text_input("Store", value=parsed["store_name"] or "")
-            date_col, total_col = st.columns(2)
-            purchase_date = date_col.date_input(
-                "Purchase date", value=parsed["purchase_date"] or date.today()
+        needs_confirmation = bool(validation["needs_confirmation"] or parsed["missing"])
+        confirmed = True
+        if needs_confirmation:
+            confirmed = st.checkbox(
+                "I have checked the flagged fields and the total above is right",
+                value=False, key="scan_confirm",
             )
-            receipt_total = total_col.number_input(
-                f"Receipt total ({theme.currency_symbol()})",
-                min_value=0.0, value=float(stored_total or 0), step=1.0,
-            )
-            edited = st.data_editor(
-                rows,
-                hide_index=True,
-                num_rows="dynamic",
-                use_container_width=True,
-                disabled=["OCR"],
-                key=f"items_{name}",
-                column_config={
-                    "Product": st.column_config.TextColumn("Product", width="large"),
-                    "Qty": st.column_config.NumberColumn("Qty", min_value=0.0, step=1.0),
-                    "Line price": st.column_config.NumberColumn(
-                        f"Line price ({theme.currency_symbol()})", min_value=0.0, format="%.2f"
-                    ),
-                    "Pack": st.column_config.TextColumn("Pack", help="500 ml, 1 kg, 6 pcs"),
-                    "Category": st.column_config.SelectboxColumn(
-                        "Category", options=GROCERY_CATEGORIES
-                    ),
-                    "OCR": st.column_config.NumberColumn("OCR", format="%.0f"),
-                },
-            )
-            submitted = st.form_submit_button("Save this receipt", type="primary")
+        submitted = st.form_submit_button("Save this receipt", type="primary")
 
     if submitted:
+        if not confirmed:
+            st.error(
+                "Confirm the flagged fields first — something is missing or the money does "
+                "not reconcile."
+            )
+            return
         cleaned: list[dict] = []
         for row in edited.to_dict("records"):
             product = str(row.get("Product") or "").strip()
@@ -349,7 +472,7 @@ def page_scan() -> None:
                 "package_size": size,
                 "package_unit": unit,
                 "category": str(row.get("Category") or "Other"),
-                "ocr_confidence": row.get("OCR"),
+                "ocr_confidence": row.get("Read"),
                 "user_corrected": True,
             })
         if not cleaned:
@@ -362,10 +485,14 @@ def page_scan() -> None:
                     receipt_total=float(receipt_total) or sum(i["total_price"] for i in cleaned),
                     items=cleaned,
                     raw_text=parsed["raw_text"],
-                    file_name=name,
-                    file_bytes=blob,
+                    file_name=payloads[0][0],
+                    file_bytes=payloads[0][1],
                 )
-                flash("Receipt added.", f"{len(cleaned)} products from {store or 'that receipt'}.")
+                flash(
+                    "Receipt added.",
+                    f"{len(cleaned)} products from {store or 'that receipt'}"
+                    + (f", merged from {len(payloads)} photos." if len(payloads) > 1 else "."),
+                )
                 st.rerun()
             except Exception as exc:
                 st.error(f"Could not save the receipt: {exc}")

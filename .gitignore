@@ -10,3 +10,4 @@ data/*.db
 !data/**/.gitkeep
 logs/
 shots/
+.tools/
