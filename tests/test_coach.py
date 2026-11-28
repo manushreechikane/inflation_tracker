@@ -33,6 +33,10 @@ def _ctx() -> dict:
         "inflation": inflation, "spend": spend, "shrink": shrink, "spread": spread,
         "change": 11.3, "official": 3.4, "is_sample": True, "products": 12,
         "last_month_spend": 6050.0, "avg_monthly_spend": 5725.0, "months_tracked": 9,
+        "top_products": [
+            {"product": "India Gate Basmati Rice 5 kg", "spend": 5000.0, "share": 29.0},
+            {"product": "Amul Butter 500 g", "spend": 2600.0, "share": 15.0},
+        ],
     }
 
 
@@ -66,3 +70,28 @@ def test_answers_quote_the_right_figures():
 
     fallback = answer("tell me a joke", ctx)
     assert "Build my plan" in fallback
+
+
+def test_follow_up_goes_deeper_instead_of_starting_over():
+    ctx = _ctx()
+    first = answer("give me a summary of my finances", ctx)
+    deeper = answer("elaborate", ctx, previous_topic="summary")
+
+    assert deeper != first
+    assert "Where the money actually goes" in deeper
+    assert "4,150" in deeper  # 18,000 a month is a 4,150 weekly cap
+    assert "Ask one of those" not in deeper
+
+
+def test_weekly_budget_is_named_in_the_budget_answer():
+    reply = answer("what should my weekly grocery budget be?", _ctx())
+
+    assert "4,150" in reply
+    assert "week" in reply.lower()
+
+
+def test_explain_is_a_follow_up_not_a_plan_request():
+    reply = answer("explain that", _ctx(), previous_topic="cpi")
+
+    assert "CPI" in reply
+    assert "here is the plan" not in reply.lower()

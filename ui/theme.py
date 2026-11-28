@@ -579,13 +579,45 @@ div[data-testid="stRadio"] label p { font-size: 0.86rem; margin: 0 !important; c
   margin-bottom: 0.7rem;
 }
 
+/* a readable conversation column, like an assistant transcript */
 [data-testid="stChatMessage"] { background: transparent; padding: 0.3rem 0; }
 [data-testid="stChatMessage"] [data-testid="stChatMessageContent"] {
   background: var(--panel); border: 1px solid var(--line); border-radius: 18px;
-  padding: 0.85rem 1.1rem; animation: il-rise 320ms ease both;
+  padding: 0.95rem 1.2rem; animation: il-rise 320ms ease both;
+  line-height: 1.55; max-width: 800px;
 }
-[data-testid="stChatMessage"] [data-testid="stChatMessageContent"] p { margin-bottom: 0.4rem; }
+[data-testid="stChatMessage"]:has([data-testid="stChatMessageAvatarUser"]) [data-testid="stChatMessageContent"] {
+  background: var(--lilac-soft); border-color: #D8CFF0;
+}
+[data-testid="stChatMessage"] [data-testid="stChatMessageContent"] p { margin-bottom: 0.5rem; }
 [data-testid="stChatMessage"] [data-testid="stChatMessageContent"] p:last-child { margin-bottom: 0; }
+[data-testid="stChatMessage"] [data-testid="stChatMessageContent"] h4 {
+  font-family: 'Fraunces', Georgia, serif !important;
+  font-size: 1.02rem !important; font-weight: 600 !important; letter-spacing: -0.01em;
+  margin: 1.1rem 0 0.35rem !important; padding: 0 !important;
+  font-variation-settings: "SOFT" 70, "WONK" 1, "opsz" 40;
+}
+[data-testid="stChatMessage"] [data-testid="stChatMessageContent"] [data-testid="stHeading"] {
+  margin: 0.95rem 0 0.15rem; padding: 0;
+}
+[data-testid="stChatMessage"] [data-testid="stChatMessageContent"] [data-testid="stHeading"]:first-child {
+  margin-top: 0;
+}
+[data-testid="stChatMessage"] [data-testid="stChatMessageContent"] h4:first-child { margin-top: 0 !important; }
+[data-testid="stChatMessage"] [data-testid="stChatMessageContent"] ul,
+[data-testid="stChatMessage"] [data-testid="stChatMessageContent"] ol {
+  margin: 0.15rem 0 0.55rem; padding-left: 1.15rem;
+}
+[data-testid="stChatMessage"] [data-testid="stChatMessageContent"] li {
+  margin-bottom: 0.32rem; line-height: 1.5;
+}
+[data-testid="stChatMessage"] [data-testid="stChatMessageContent"] li::marker {
+  color: var(--rust);
+}
+[data-testid="stChatMessage"] [data-testid="stChatMessageContent"] ul:last-child,
+[data-testid="stChatMessage"] [data-testid="stChatMessageContent"] ol:last-child {
+  margin-bottom: 0;
+}
 [data-testid="stChatInput"] {
   background: var(--panel) !important; border: 1px solid var(--line) !important;
   border-radius: 999px !important; box-shadow: 0 6px 18px rgba(47,42,32,0.06);

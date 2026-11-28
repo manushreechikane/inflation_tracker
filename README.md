@@ -15,7 +15,7 @@ month so the two lines are actually comparable.
 | **Add a receipt** | Read a photo or PDF, correct the extracted lines, see what the OCR was unsure about, save. |
 | **My basket** | Every tracked product, shrinkflation alerts, store-to-store spread, receipt management. |
 | **vs. CPI** | Your index against an official series on one axis, plus the category gap. |
-| **My plan** | A coach that turns the basket into a plan against your budget: what to cap, what to swap, what to stop assuming. |
+| **My plan** | A coach that answers from your receipts: totals, weekly caps, the fastest risers, CPI, pack sizes, store prices — and goes deeper when you ask it to elaborate. |
 | **You** | Account and profile: picture, name, household, budget, currency, password, data export, deletion. |
 | **Data** | CSV export, CPI import / BLS fetch, sample-basket reload, diagnostics. |
 
