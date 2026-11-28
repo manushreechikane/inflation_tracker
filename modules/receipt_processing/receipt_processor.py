@@ -461,6 +461,17 @@ def clean_name(name: str) -> str:
     return cleaned.strip(" .-*:|\\t")
 
 
+_GLUED_PACK = re.compile(
+    r"(?<=[A-Za-z])(\d{1,4})\s*(kg|kgs|g|gm|gms|ml|l|ltr|lt|pcs|pc)\b", re.I
+)
+
+
+def _space_pack(name: str) -> str:
+    """`TOORDAL1KG` is a description and a pack size that OCR ran together."""
+    spaced = _GLUED_PACK.sub(lambda match: f" {match.group(1)} {match.group(2)}", name)
+    return re.sub(r"\s+", " ", spaced).strip()
+
+
 def guess_category(name: str) -> str:
     lowered = name.lower()
     for category, keywords in CATEGORY_KEYWORDS.items():
@@ -478,22 +489,33 @@ def _looks_like_metadata(line: str) -> bool:
 # Line roles: item, subtotal, tax, discount, total, tender, metadata
 # --------------------------------------------------------------------------- #
 
+# --------------------------------------------------------------------------- #
+# Line roles: product, subtotal, tax, discount, total, payment, tax summary
+# --------------------------------------------------------------------------- #
+
 _GRAND_TOTAL = re.compile(
-    r"\b(grand\s*total|total\s*(due|amount|payable|to\s*pay)?|amount\s*(due|payable)|"
-    r"balance\s*(due|payable)|net\s*(amount|payable)|bill\s*(total|amount)|to\s*pay)",
+    r"\b(grand\s*total|total|amount\s*(due|payable)|balance\s*(due|payable)|"
+    r"net\s*(amount|payable|total)|bill\s*(total|amount)|to\s*pay)\b",
     re.I,
 )
 _STRONG_TOTAL = re.compile(
-    r"(grand\s*total|total\s*due|total\s*amount|amount\s*due|amount\s*payable|"
-    r"balance\s*due|net\s*(amount|payable)|bill\s*total|to\s*pay)",
+    r"(grand\s*total|total\s*(due|amount|payable|paid|sale)|amount\s*(due|payable)|"
+    r"balance\s*(due|payable)|net\s*(amount|payable|total)|bill\s*(total|amount)|"
+    r"\bto\s*pay\b)",
     re.I,
 )
 _TAX = re.compile(
     r"\b(tax|gst|cgst|sgst|igst|vat|sales\s*tax|service\s*tax|cess|levy|surcharge)\b",
     re.I,
 )
+# A tax breakdown restates the tax; it is not another tax to add to the bill.
+_TAX_RESTATE = re.compile(r"\b(total\s*tax|tax\s*total|total\s*(gst|vat|cgst|sgst))\b", re.I)
+_TAX_SUMMARY = re.compile(
+    r"\b(tax\s*(summary|breakdown|detail|details|analysis)|vat\s*(summary|breakdown))\b",
+    re.I,
+)
 _SUBTOTAL = re.compile(
-    r"\b(sub\s*-?\s*total|subtotal|total\s*before|items?\s*total|merchandise|net\s*total)\b",
+    r"\b(sub\s*-?\s*total|subtotal|total\s*before|items?[\s-]*total|merchandise|net\s*total)\b",
     re.I,
 )
 _DISCOUNT = re.compile(
@@ -506,6 +528,9 @@ _TENDER = re.compile(
     r"change|rounding|round\s*off|return|refund)\b",
     re.I,
 )
+_COUNT_LINE = re.compile(
+    r"\b(items?|itms|count|qty|quantity|units?|pieces|articles|lines?)\b", re.I
+)
 _META_LINE = re.compile(
     r"\b(invoice|bill\s*(no|number)|gstin|hsn|sku|barcode|phone|mobile|tel|telephone|"
     r"date|time|cashier|operator|counter|terminal|auth|approval|ref|reference|"
@@ -514,159 +539,383 @@ _META_LINE = re.compile(
     re.I,
 )
 _DATE_LIKE = re.compile(r"\b\d{1,2}[-/.]\d{1,2}[-/.]\d{2,4}\b|\b20\d{2}[-/.]\d{1,2}[-/.]\d{1,2}\b")
+_CURRENCY = re.compile(r"[₹$]|\brs\.?\b|\binr\b", re.I)
+# An item code printed in front of a description ("100234 AASHIRVAAD ATTA").
+_ITEM_CODE = re.compile(r"^\s*(?:\d{5,14}|[A-Z]{0,2}\d{4,})\s*(?:[-=:*#|]\s*)?")
+# A header line that is an address rather than the shop's name.
+_ADDRESS = re.compile(
+    r"\b(st|street|ave|avenue|blvd|boulevard|rd|road|suite|ste|lane|ln|drive|dr|"
+    r"floor|fl|zip|\d{5}(?:-\d{4})?|po\s*box)\b",
+    re.I,
+)
+_LABEL_LINE = re.compile(
+    r"^\s*(date|time|cashier|operator|term|terminal|auth|approval|ref|reference|member|"
+    r"store|trans|transaction|tel|phone|invoice|bill|order|table|server|register|upc|sku)\b",
+    re.I,
+)
+
+# Roles that mark the beginning of the money summary at the foot of a receipt.
+_SUMMARY_ROLES = frozenset({"subtotal", "tax", "tax_total", "total", "tender", "tax_summary"})
+_FINANCIAL_ANCHORS = frozenset({"subtotal", "total", "tax_total", "tax_summary"})
+
+
+def _price_span(text: str) -> tuple[int, int, float] | None:
+    """The amount a till printed as money.
+
+    A bare integer is not a price: it is far more often a house number, a store
+    number, an item count or a barcode fragment. Money carries a decimal part or
+    a currency mark.
+    """
+    span = amount_span(text)
+    if span is None:
+        return None
+    start, end, _ = span
+    token = text[start:end]
+    if "." in token or "," in token:
+        return span
+    near = text[max(0, start - 4):start] + " " + text[end:end + 4]
+    if _CURRENCY.search(near):
+        return span
+    return None
+
+
+def _product_name_ok(name: str) -> bool:
+    letters = sum(character.isalpha() for character in name)
+    visible = sum(not character.isspace() for character in name)
+    if letters < 2 or visible == 0:
+        return False
+    return letters / visible >= 0.4
+
+
+def _is_negative(text: str, start: int) -> bool:
+    before = text[:start].rstrip()
+    after = text[start:].strip()
+    return before.endswith("-") or before.endswith("(") or after.endswith("-")
+
+
+def _line_height(line: OcrLine) -> float:
+    heights = sorted(word[5] for word in line.words if len(word) > 5 and word[5] > 0)
+    return heights[len(heights) // 2] if heights else 0.0
+
+
+def _store_like(text: str) -> bool:
+    """A shop name, not an address, a phone number or a till label."""
+    stripped = text.strip()
+    if not (4 <= len(stripped) <= 60):
+        return False
+    letters = sum(character.isalpha() for character in stripped)
+    visible = sum(not character.isspace() for character in stripped)
+    if letters < 4 or letters / visible < 0.5:
+        return False
+    if _price_span(stripped) is not None or _money_values(stripped):
+        return False
+    if _looks_like_metadata(stripped) or _DATE_LIKE.search(stripped):
+        return False
+    if _LABEL_LINE.match(stripped) or _ADDRESS.search(stripped):
+        return False
+    if re.search(r"\d{4,}", stripped):
+        return False
+    return True
+
+
+def _find_store(lines: list[OcrLine], indices: list[int]) -> str | None:
+    """The shop name from the header, chosen by print size, not by order.
+
+    An address line ("1550 N KINGSBURY ST") is full of letters too; the shop's
+    own name is usually printed larger than anything around it.
+    """
+    candidates = []
+    header = indices[:12] if indices else list(range(min(12, len(lines))))
+    for order, index in enumerate(header):
+        line = lines[index]
+        if _store_like(line.text):
+            candidates.append((_line_height(line), -order, line.text.strip()))
+    if candidates:
+        return max(candidates)[2]
+    for line in lines[:8]:
+        if _store_like(line.text):
+            return line.text.strip()
+    return None
 
 
 def classify_line(text: str) -> str:
-    """Give a line a role. Money lines are never treated as products."""
-    if not _money_values(text):
-        return "text"
+    """Give a printed line a role.
+
+    The role comes from what the line says, never from the fact that it holds a
+    number: a total, a tax row and a card payment all carry money, and none of
+    them is a product.
+    """
     lowered = text.lower()
+    if _TAX_SUMMARY.search(lowered):
+        return "tax_summary"
     if _SUBTOTAL.search(lowered):
         return "subtotal"
-    if _TAX.search(lowered) and not _STRONG_TOTAL.search(lowered):
-        # "TOTAL TAX 0.29" is tax, not the receipt total.
+    if _TAX_RESTATE.search(lowered):
+        return "tax_total"
+    if _TAX.search(lowered):
         return "tax"
-    if _DISCOUNT.search(lowered) and not _STRONG_TOTAL.search(lowered):
+    if _DISCOUNT.search(lowered):
         return "discount"
     if _GRAND_TOTAL.search(lowered):
         return "total"
+    if _COUNT_LINE.search(lowered) and _price_span(text) is None:
+        return "count"
     if _TENDER.search(lowered):
         return "tender"
-    if _looks_like_metadata(text):
+    span = _price_span(text)
+    if span is not None and _product_name_ok(text[: span[0]]):
+        return "item"
+    if _META_LINE.search(lowered) or _looks_like_metadata(text):
         return "meta"
-    return "item"
+    # A row of money with no name is a table row (a tax breakdown, a rate
+    # table), not a purchase.
+    values = _money_values(text)
+    if len(values) >= 2 and (re.search(r"\d[.,]\d{2}\b", text) or "%" in text):
+        return "tax_summary"
+    return "text"
 
 
-# --------------------------------------------------------------------------- #
-# Receipt parsing
-# --------------------------------------------------------------------------- #
+def segment_lines(lines: list[OcrLine]) -> dict:
+    """Split a receipt into header, itemised lines and the money summary.
 
-def _choose_total(
-    lines: list[OcrLine], subtotal: float | None, tax: float, discount: float,
-    items_total: float,
-) -> tuple[float | None, str | None, str]:
-    """Pick the final payable amount and say how reliable that pick is.
-
-    A tax line can never win: it is classified separately. Among real total
-    lines the strongest keyword wins, then the arithmetic cross-check, then the
-    bottom-most candidate.
+    The address, the store number and the telephone digits all end in numbers.
+    Only the lines between the first real product and the first subtotal, total
+    or tax breakdown are read as purchases; everything after that is the bill's
+    arithmetic and its payment.
     """
-    candidates = []
-    for index, line in enumerate(lines):
-        if classify_line(line.text) != "total":
-            continue
-        values = [value for value in _money_values(line.text) if value > 0]
-        if not values:
-            continue
-        value = max(values)
-        lowered = line.text.lower()
-        score = 0
-        if _STRONG_TOTAL.search(lowered):
-            score += 4
-        if re.match(r"\s*total\b", lowered):
-            score += 2
-        if _TAX.search(lowered):
-            score -= 6
-        if "sub" in lowered:
-            score -= 6
-        # What the lines above say this receipt should come to. A discount
-        # legitimately puts the total below the subtotal, so compare against
-        # the payable amount, never the subtotal alone.
-        base = subtotal if subtotal is not None else (items_total or None)
-        expected = round(base - discount + tax, 2) if base else None
-        if expected is not None:
-            if abs(value - expected) <= max(0.05, round(expected * 0.005, 2)):
-                score += 3
-            elif value + 0.01 < expected * 0.98:
-                score -= 4
-        candidates.append((score, index, value, line.text))
+    roles = [classify_line(line.text) for line in lines]
+    items_start = next((index for index, role in enumerate(roles) if role == "item"), None)
+    if items_start is None:
+        # A till that prints the name and the price on separate lines has no
+        # single line that reads as both; the pair is still a purchase.
+        items_start = next(
+            (
+                index for index, line in enumerate(lines[:-1])
+                if roles[index] == "text" and _name_only_ok(line.text)
+                and roles[index + 1] == "text"
+                and _price_span(lines[index + 1].text) is not None
+                and not _product_name_ok(
+                    lines[index + 1].text[: _price_span(lines[index + 1].text)[0]]
+                )
+            ),
+            None,
+        )
+    if items_start is None:
+        summary_start = next(
+            (index for index, role in enumerate(roles) if role in _SUMMARY_ROLES),
+            len(lines),
+        )
+        return {
+            "header": list(range(0, summary_start)),
+            "items": [],
+            "summary": list(range(summary_start, len(lines))),
+            "items_start": summary_start,
+            "summary_start": summary_start,
+        }
+    summary_start = next(
+        (index for index in range(items_start + 1, len(lines))
+         if roles[index] in _FINANCIAL_ANCHORS),
+        None,
+    )
+    if summary_start is None:
+        # No subtotal or total printed: a plain "TAX" or payment line still
+        # closes the purchase list if one appears after it.
+        summary_start = next(
+            (index for index in range(items_start + 1, len(lines))
+             if roles[index] in _SUMMARY_ROLES),
+            len(lines),
+        )
+    return {
+        "header": list(range(0, items_start)),
+        "items": list(range(items_start, summary_start)),
+        "summary": list(range(summary_start, len(lines))),
+        "items_start": items_start,
+        "summary_start": summary_start,
+    }
 
-    if not candidates:
-        return None, None, "none"
 
-    best = max(candidates, key=lambda candidate: (candidate[0], candidate[1]))
-    score, _, value, text = best
-    if score >= 5:
-        strength = "explicit"
-    elif score >= 2:
-        strength = "likely"
-    else:
-        strength = "weak"
-    return value, text, strength
+# --------------------------------------------------------------------------- #
+# Product lines
+# --------------------------------------------------------------------------- #
+
+def _name_only_ok(text: str) -> bool:
+    """A line that looks like (part of) a product name and nothing else."""
+    stripped = text.strip()
+    if not (2 <= len(stripped) <= 48):
+        return False
+    if _looks_like_metadata(stripped) or _DATE_LIKE.search(stripped):
+        return False
+    if re.search(r"[₹$%]", stripped):
+        return False
+    letters = sum(character.isalpha() for character in stripped)
+    visible = sum(not character.isspace() for character in stripped)
+    return visible > 0 and letters >= 2 and letters / visible >= 0.6
 
 
-def _parse_items(lines: list[OcrLine]) -> tuple[list[dict], list[dict]]:
-    """Turn product lines into rows, and list lines that looked like money but
-    could not be read as a product."""
+def _continuation_ok(name: str, line: OcrLine, item: dict) -> bool:
+    """A wrapped description belongs to the item printed just above it."""
+    if not name or len(name) > 40:
+        return False
+    if classify_line(name) != "text":
+        return False  # "TAX SUMMARY", "TOTAL" and friends are not names
+    if _name_only_ok(name):
+        return True
+    # A wrapped pack size ("500 ML") has barely any letters, but it still
+    # describes the item printed above it.
+    return bool(_PACK.fullmatch(name)) or bool(_GLUED_PACK.fullmatch(name))
+
+
+def _strip_item_code(name: str) -> str:
+    """Drop the till's own item code from in front of a description."""
+    cleaned = _ITEM_CODE.sub("", name)
+    cleaned = cleaned.replace("=", " ")
+    return re.sub(r"\s+", " ", cleaned).strip(" .-*:|,\t=")
+
+
+def _make_item(
+    raw_name: str, amount: float, line: OcrLine, start: int, end: int,
+    source: str | None = None,
+) -> dict | None:
+    """Build one product row, or refuse if the line is not really a product."""
+    if amount is None or amount <= 0 or amount > 1_000_000:
+        return None
+
+    letters = sum(character.isalpha() for character in raw_name)
+    if letters < 2 or not _product_name_ok(raw_name):
+        return None
+    if _META_LINE.search(raw_name) or _DATE_LIKE.search(raw_name):
+        return None
+    if re.search(r"\d{6,}", raw_name) and letters < 8:
+        return None  # a barcode with nothing else on the line
+
+    quantity, raw_name = parse_quantity(raw_name)
+    unit_price = None
+    match = _UNIT_PRICE.search(raw_name)
+    if match:
+        quantity = float(match.group(1)) or 1.0
+        unit_price = to_float(match.group(2))
+        raw_name = raw_name[: match.start()].strip()
+
+    name = _space_pack(clean_name(_strip_item_code(raw_name)))
+    if len(name) < 2 or sum(character.isalpha() for character in name) < 2:
+        return None
+    if quantity <= 0:
+        quantity = 1.0
+
+    package_size, package_unit = parse_pack(name)
+    line_unit = unit_price if unit_price is not None else round(amount / quantity, 2)
+    name_confidence = _confidence_between(line, 0, start)
+    price_confidence = _confidence_between(line, start, end)
+    printed = line.text if source is None else f"{source} {line.text}"
+    return {
+        "ocr_product_name": name,
+        "ocr_total_price": round(amount, 2),
+        "quantity": quantity,
+        "unit_price": line_unit,
+        "package_size": package_size,
+        "package_unit": package_unit,
+        "category": guess_category(name),
+        "ocr_line_text": printed,
+        "ocr_confidence": line.confidence,
+        "ocr_name_confidence": name_confidence,
+        "ocr_price_confidence": price_confidence,
+        "needs_review": (
+            (price_confidence is not None and price_confidence < 55)
+            or (name_confidence is not None and name_confidence < 55)
+        ),
+    }
+
+
+def _extend_name(item: dict, extra: str) -> None:
+    name = _space_pack(clean_name(f"{item['ocr_product_name']} {extra}"))
+    if len(name) <= len(item["ocr_product_name"]):
+        return
+    item["ocr_product_name"] = name
+    item["ocr_line_text"] = f"{item['ocr_line_text']} {extra}"
+    item["category"] = guess_category(name)
+    size, unit = parse_pack(name)
+    if size is not None:
+        item["package_size"], item["package_unit"] = size, unit
+
+
+def _parse_items(
+    lines: list[OcrLine], indices: list[int] | None = None
+) -> tuple[list[dict], list[dict]]:
+    """Read purchases from the itemised part of the receipt only.
+
+    Three shapes are supported, because tills print all three: name and price on
+    one line, the name wrapped onto the next line, and the price printed on the
+    line below the name. A fragment with no price of its own is never saved as a
+    product, and a line with money but no legible name is reported, not guessed.
+    """
+    if indices is None:
+        indices = list(range(len(lines)))
     items: list[dict] = []
     unreadable: list[dict] = []
-    for line in lines:
+    pending: dict | None = None
+    last_index: int | None = None
+
+    # Lines that hold a price and nothing else belong to the name above them.
+    price_only: set[int] = set()
+    for candidate in indices:
+        candidate_span = _price_span(lines[candidate].text)
+        if candidate_span is not None and not _product_name_ok(
+            lines[candidate].text[: candidate_span[0]]
+        ):
+            price_only.add(candidate)
+
+    for index in indices:
+        line = lines[index]
         text = line.text
         role = classify_line(text)
-        if role != "item":
-            if (
-                role in {"meta", "text"}
-                and amount_span(text) is not None
-                and not _DATE_LIKE.search(text)
-                and not _META_LINE.search(text)
-            ):
-                unreadable.append({
-                    "line": text,
-                    "confidence": line.confidence,
-                    "reason": "money on the line but no product name could be read",
-                })
+        span = _price_span(text)
+
+        if role == "discount":
+            pending = None
+            continue  # a coupon printed between products
+        if role != "item" and span is None and role != "text":
+            pending = None
             continue
-        span = amount_span(text)
+
         if span is None:
+            name = clean_name(text)
+            if (
+                last_index == index - 1
+                and items
+                and (index + 1) not in price_only
+                and _continuation_ok(name, line, items[-1])
+            ):
+                _extend_name(items[-1], name)
+            elif _name_only_ok(text):
+                pending = {"name": name, "line": line, "index": index}
+            else:
+                pending = None
             continue
+
         start, end, amount = span
-        if amount is None or amount <= 0 or amount > 1_000_000:
-            continue
+        raw_name = text[:start]
+        item = None
+        if _product_name_ok(raw_name) and role == "item":
+            item = _make_item(raw_name, amount, line, start, end)
+        elif pending is not None and index == pending["index"] + 1:
+            # The name was printed on the line above and the price below it.
+            item = _make_item(
+                f"{pending['name']} {raw_name}", amount, line, start, end,
+                source=pending["line"].text,
+            )
+            pending = None
+        elif _name_only_ok(raw_name) or role == "tax_summary":
+            item = None
+        else:
+            unreadable.append({
+                "line": text,
+                "confidence": line.confidence,
+                "reason": "money on the line but no product name could be read",
+            })
 
-        raw_name = text[:start].strip()
-        letters = sum(character.isalpha() for character in raw_name)
-        visible = sum(not character.isspace() for character in raw_name)
-        if letters < 2 or visible == 0 or letters / visible < 0.4:
-            continue
-        if _META_LINE.search(raw_name) or _DATE_LIKE.search(raw_name):
-            continue
-        if re.search(r"\d{6,}", raw_name) and letters < 8:
-            continue  # barcode / item code rather than a name
-
-        quantity, raw_name = parse_quantity(raw_name)
-        unit_price = None
-        match = _UNIT_PRICE.search(raw_name)
-        if match:
-            quantity = float(match.group(1)) or 1.0
-            unit_price = to_float(match.group(2))
-            raw_name = raw_name[: match.start()].strip()
-        name = clean_name(raw_name)
-        if len(name) < 2 or sum(character.isalpha() for character in name) < 2:
-            continue
-        if quantity <= 0:
-            quantity = 1.0
-
-        package_size, package_unit = parse_pack(name)
-        line_unit = unit_price if unit_price is not None else round(amount / quantity, 2)
-        name_confidence = _confidence_between(line, 0, start)
-        price_confidence = _confidence_between(line, start, end)
-        items.append({
-            "ocr_product_name": name,
-            "ocr_total_price": round(amount, 2),
-            "quantity": quantity,
-            "unit_price": line_unit,
-            "package_size": package_size,
-            "package_unit": package_unit,
-            "category": guess_category(name),
-            "ocr_line_text": text,
-            "ocr_confidence": line.confidence,
-            "ocr_name_confidence": name_confidence,
-            "ocr_price_confidence": price_confidence,
-            "needs_review": (
-                (price_confidence is not None and price_confidence < 55)
-                or (name_confidence is not None and name_confidence < 55)
-            ),
-        })
+        if item is not None:
+            items.append(item)
+            last_index = index
     return items, unreadable
 
 
@@ -687,44 +936,148 @@ def _confidence_between(line: OcrLine, start: int, end: int) -> float | None:
     return line.confidence
 
 
+# --------------------------------------------------------------------------- #
+# The bill: subtotal, tax, discount, total
+# --------------------------------------------------------------------------- #
+
+def _choose_total(
+    lines: list[OcrLine], subtotal: float | None, tax: float, discount: float,
+    items_total: float,
+) -> tuple[float | None, str | None, str]:
+    """Pick the final payable amount and say how reliable that pick is.
+
+    Only lines already classified as a total are candidates, so a tax line or a
+    card payment can never win. Among real total lines the strongest keyword
+    wins, then the arithmetic cross-check, then the lowest printed line.
+    """
+    candidates = []
+    for index, line in enumerate(lines):
+        if classify_line(line.text) != "total":
+            continue
+        values = [value for value in _money_values(line.text) if value > 0]
+        if not values:
+            continue
+        value = max(values)
+        lowered = line.text.lower()
+        score = 0
+        if _STRONG_TOTAL.search(lowered):
+            score += 4
+        if re.match(r"\s*total\b", lowered):
+            score += 2
+        expectations = []
+        if subtotal is not None:
+            expectations.append(round(float(subtotal) - discount + tax, 2))
+            if discount:
+                # Some tills print the subtotal after the discounts.
+                expectations.append(round(float(subtotal) + tax, 2))
+        elif items_total:
+            expectations.append(round(items_total - discount + tax, 2))
+        matched = any(
+            abs(value - expected) <= max(0.05, round(abs(expected) * 0.005, 2))
+            for expected in expectations
+        )
+        if matched:
+            score += 3
+        elif expectations and value + 0.01 < min(expectations) * 0.98:
+            score -= 4
+        candidates.append((score, index, value, line.text))
+
+    if not candidates:
+        return None, None, "none"
+
+    best = max(candidates, key=lambda candidate: (candidate[0], candidate[1]))
+    score, _, value, text = best
+    if score >= 5:
+        strength = "explicit"
+    elif score >= 2:
+        strength = "likely"
+    else:
+        strength = "weak"
+    return value, text, strength
+
+
 def _financial_lines(lines: list[OcrLine], items_total: float) -> dict:
-    """Read subtotal, tax, discount and total lines separately."""
+    """Read the bill's arithmetic: subtotal, tax, discount and final total.
+
+    A tax breakdown restates what the tax lines already said, and a discount
+    total restates the individual coupons, so neither is added twice.
+    """
     subtotal = None
     subtotal_text = None
-    tax_total = 0.0
-    tax_seen = False
-    discount_total = 0.0
-    discount_seen = False
+    tax_components: list[float] = []
+    tax_stated: list[float] = []
     tax_texts: list[str] = []
+    discount_stated: list[float] = []
+    discount_components: list[float] = []
+    discount_texts: list[str] = []
+    payment_total = None
+    tax_summary_seen = False
 
     for line in lines:
-        role = classify_line(line.text)
-        values = _money_values(line.text)
-        if role == "subtotal" and values:
-            subtotal = max(values)
-            subtotal_text = line.text
-        elif role == "tax":
-            tax_seen = True
-            if "%" not in line.text and values:
-                tax_total += max(values)
-                tax_texts.append(line.text)
-        elif role == "discount":
-            discount_seen = True
+        text = line.text
+        role = classify_line(text)
+        if role == "subtotal":
+            values = [value for value in _money_values(text) if value > 0]
             if values:
-                discount_total += max(values)
+                subtotal = max(values)
+                subtotal_text = text
+        elif role in {"tax", "tax_total"}:
+            values = [value for value in _money_values(text) if value > 0]
+            if not values:
+                continue
+            value = max(values)
+            tax_texts.append(text)
+            if role == "tax_total":
+                tax_stated.append(value)
+            else:
+                tax_components.append(value)
+        elif role == "tax_summary":
+            tax_summary_seen = True
+        elif role == "discount":
+            span = amount_span(text)
+            if span is None:
+                continue
+            value = abs(span[2])
+            if value <= 0:
+                continue
+            discount_texts.append(text)
+            if _is_negative(text, span[0]):
+                discount_components.append(value)
+            else:
+                discount_stated.append(value)
+        elif role == "tender":
+            values = [value for value in _money_values(text) if value > 0]
+            if values:
+                payment_total = payment_total or max(values)
+
+    if tax_stated:
+        tax = max(tax_stated)
+    elif tax_components:
+        tax = round(sum(tax_components), 2)
+    else:
+        tax = None
+    if discount_stated:
+        discount = max(discount_stated)
+    elif discount_components:
+        discount = round(sum(discount_components), 2)
+    else:
+        discount = None
 
     total, total_text, strength = _choose_total(
-        lines, subtotal, round(tax_total, 2), round(discount_total, 2), items_total
+        lines, subtotal, tax or 0.0, discount or 0.0, items_total
     )
     return {
         "subtotal": round(subtotal, 2) if subtotal is not None else None,
         "subtotal_text": subtotal_text,
-        "tax_total": round(tax_total, 2) if tax_seen else None,
+        "tax_total": round(tax, 2) if tax is not None else None,
         "tax_texts": tax_texts,
-        "discount_total": round(discount_total, 2) if discount_seen else None,
+        "discount_total": round(discount, 2) if discount is not None else None,
+        "discount_texts": discount_texts,
         "receipt_total": round(total, 2) if total is not None else None,
         "total_text": total_text,
         "total_strength": strength,
+        "payment_total": round(payment_total, 2) if payment_total is not None else None,
+        "tax_summary_seen": tax_summary_seen,
     }
 
 
@@ -752,9 +1105,10 @@ def _sections(
                 detail = f"{absent_detail}; that edge of the receipt is outside the frame"
             sections[name] = {"status": "absent", "detail": detail}
 
+    header_texts = [lines[index].text for index in segment_lines(lines)["header"]]
     record(
         "store", bool(parsed.get("store_name")),
-        bool(texts), "top",
+        any(_store_like(text) for text in header_texts), "top",
         "no shop name was printed in view", "text at the top could not be read as a shop name",
     )
     record(
@@ -784,6 +1138,18 @@ def _sections(
         "no total line in view", "a total is printed but no amount could be read",
     )
 
+    payment_texts = [text for text in texts if classify_line(text) == "tender"]
+    record(
+        "payment", bool(payment_texts), bool(payment_texts) or any(_TENDER.search(text) for text in texts),
+        "bottom", "no payment line in view", "a payment is printed but could not be read",
+    )
+    summary_texts = [text for text in texts if classify_line(text) == "tax_summary"]
+    record(
+        "tax summary", bool(summary_texts),
+        any(_TAX_SUMMARY.search(text) for text in texts),
+        "bottom", "no tax breakdown in view", "a tax breakdown is printed but could not be read",
+    )
+
     critical = ("store", "date", "items", "total")
     missing = [name for name in critical if sections[name]["status"] == "absent"]
     unclear = [name for name, state in sections.items() if state["status"] == "unreadable"]
@@ -808,33 +1174,60 @@ def _validate(parsed: dict) -> dict:
         add("total_found", "ok", f"final total read as {total:.2f}")
 
     if subtotal is not None:
-        difference = round(items_total - float(subtotal), 2)
         tolerance = max(0.05, round(float(subtotal) * 0.01, 2))
-        if abs(difference) <= tolerance:
+        before_discounts = round(items_total - float(subtotal), 2)
+        after_discounts = round(items_total - discount - float(subtotal), 2)
+        if abs(before_discounts) <= tolerance:
             add("items_vs_subtotal", "ok",
                 f"items add up to the printed subtotal ({items_total:.2f})")
+        elif discount and abs(after_discounts) <= tolerance:
+            # Some tills print the subtotal after the coupons, not before them.
+            add("items_vs_subtotal", "ok",
+                f"items {items_total:.2f} less discounts {discount:.2f} "
+                f"equal the printed subtotal {float(subtotal):.2f}")
         else:
             add("items_vs_subtotal", "warn",
                 f"items add up to {items_total:.2f} but the printed subtotal is "
-                f"{float(subtotal):.2f} ({difference:+.2f}) — a line may be missing or unread")
+                f"{float(subtotal):.2f} ({before_discounts:+.2f}) — a line may be missing "
+                "or unread")
     elif items_total:
         # Plenty of tills print only a total. The lines are still checked
         # against that total below, so this is not a warning in itself.
         add("items_vs_subtotal", "ok", "no subtotal printed; the total is checked against the lines")
 
     if total is not None:
-        base = float(subtotal) if subtotal is not None else items_total
-        expected = round(base + tax - discount, 2)
-        difference = round(float(total) - expected, 2)
-        tolerance = max(0.05, round(abs(float(total)) * 0.01, 2))
-        if abs(difference) <= tolerance:
-            add("total_arithmetic", "ok",
-                f"subtotal {base:.2f} + tax {tax:.2f} − discount {discount:.2f} "
-                f"= the printed total {float(total):.2f}")
+        # A subtotal can be printed before or after the coupons; both are
+        # accepted, because both are printed by real tills.
+        guesses = []
+        if subtotal is not None:
+            guesses.append((
+                float(subtotal) - discount + tax,
+                f"subtotal {float(subtotal):.2f} + tax {tax:.2f} − discount {discount:.2f}",
+            ))
+            if discount:
+                guesses.append((
+                    float(subtotal) + tax,
+                    f"subtotal {float(subtotal):.2f} + tax {tax:.2f} "
+                    "(subtotal already net of discounts)",
+                ))
         else:
+            guesses.append((
+                items_total - discount + tax,
+                f"items {items_total:.2f} − discount {discount:.2f} + tax {tax:.2f}",
+            ))
+        tolerance = max(0.05, round(abs(float(total)) * 0.01, 2))
+        matched = next(
+            (guess for guess in guesses if abs(float(total) - guess[0]) <= tolerance),
+            None,
+        )
+        if matched is not None:
+            add("total_arithmetic", "ok",
+                f"{matched[1]} = the printed total {float(total):.2f}")
+        else:
+            expected, description = guesses[0]
             add("total_arithmetic", "warn",
-                f"total {float(total):.2f} does not equal subtotal {base:.2f} + tax "
-                f"{tax:.2f} − discount {discount:.2f} ({difference:+.2f})")
+                f"total {float(total):.2f} does not equal {description} "
+                f"({round(float(total) - expected, 2):+.2f})")
 
     prices = [item["ocr_total_price"] for item in parsed.get("items", [])]
     if not prices:
@@ -971,28 +1364,19 @@ def parse_receipt_lines(lines: list[OcrLine], meta: dict | None = None) -> dict:
     """
     clean_lines = [line for line in lines if line.text.strip()]
     texts = [line.text for line in clean_lines]
+    regions = segment_lines(clean_lines)
 
+    # The shop and the date are printed in the header, above the purchases.
+    header_texts = [clean_lines[index].text for index in regions["header"]]
     purchase_date = None
-    for text in texts[:25]:
+    for text in header_texts + texts[:25]:
         found = parse_date(text)
         if found:
             purchase_date = found
             break
 
-    store_name = None
-    for text in texts[:8]:
-        letters = sum(character.isalpha() for character in text)
-        visible = sum(not character.isspace() for character in text)
-        if letters < 4 or visible == 0 or letters / visible < 0.5:
-            continue
-        if _looks_like_metadata(text) or _DATE_LIKE.search(text):
-            continue
-        if len(text) > 60 or _money_values(text):
-            continue  # a line with a price is a purchase, not the shop's name
-        store_name = text.strip()
-        break
-
-    items, unreadable_lines = _parse_items(clean_lines)
+    store_name = _find_store(clean_lines, regions["header"])
+    items, unreadable_lines = _parse_items(clean_lines, regions["items"])
     items_total = round(sum(item["ocr_total_price"] for item in items), 2)
     financials = _financial_lines(clean_lines, items_total)
     discount_total = financials["discount_total"]
@@ -1024,6 +1408,15 @@ def parse_receipt_lines(lines: list[OcrLine], meta: dict | None = None) -> dict:
             if confidence_values else None
         ),
         "unreadable_lines": unreadable_lines,
+        "layout": {
+            "header_lines": len(regions["header"]),
+            "item_lines": len(regions["items"]),
+            "summary_lines": len(regions["summary"]),
+        },
+        "line_roles": [
+            {"text": line.text, "role": classify_line(line.text)}
+            for line in clean_lines
+        ],
         "raw_text": "\n".join(texts),
         "photo_notes": list((meta or {}).get("notes", [])),
         "crop": dict((meta or {}).get("crop", {})),
