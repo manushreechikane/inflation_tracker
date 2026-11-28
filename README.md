@@ -12,7 +12,7 @@ month so the two lines are actually comparable.
 | Screen | What it answers |
 |---|---|
 | **This month** | How much has my basket moved, weighted by what I spend? What rose fastest? |
-| **Add a receipt** | Read a photo or PDF, correct the extracted lines, see what the OCR was unsure about, save. |
+| **Add a receipt** | Read a photo or PDF — several photos of one receipt merge — see which parts were read, which are missing and which are doubtful, correct the lines, save. |
 | **My basket** | Every tracked product, shrinkflation alerts, store-to-store spread, receipt management. |
 | **vs. CPI** | Your index against an official series on one axis, plus the category gap. |
 | **My plan** | A coach that answers from your receipts: totals, weekly caps, the fastest risers, CPI, pack sizes, store prices — and goes deeper when you ask it to elaborate. |
@@ -32,10 +32,20 @@ and plan, so several people can use one deployment without seeing each other's p
   loses weight at the same shelf price is caught, not hidden by the headline price.
 - **Alias learning.** Rename `MLK TONED 500` to `Amul Toned Milk 500 ml` once and the old
   spelling is remembered for every future receipt.
-- **OCR confidence.** Tesseract's per-line confidence is kept, low-confidence lines are
-  surfaced for review, and the receipt image sits beside the editable table.
+- **Photographs, not scans.** Orientation, perspective, skew, shadows and soft focus are
+  corrected before OCR, and lines are rebuilt from word positions so a product and its price
+  share a line.
+- **Money that has to add up.** Subtotal, tax, discounts and the final total are read
+  separately, so a tax line can never become the total; the lines are checked against the
+  printed totals and anything that does not reconcile is flagged.
+- **Separate readings.** Names, prices, the total and the whole photo each get their own
+  high/medium/low reading with a reason — never one average percentage — and saving asks for
+  confirmation when something is missing or inconsistent.
+- **Partial receipts.** Whatever is visible is read; what is cropped away is reported as not
+  in the photo instead of guessed, and a second photo of the same receipt merges with the
+  first without repeating lines.
 - **Receipt-style parsing.** Indian lakh separators (`1,29,999.50`), decimal commas, quantity
-  lines (`2 x Bread 120.00`), discount/tax lines, totals printed with an item count, PDFs,
+  lines (`2 x Bread 120.00`), tax-class letters, totals printed with an item count, PDFs,
   and five date formats.
 
 ## Quick start
@@ -89,7 +99,7 @@ ui/theme.py               the stylesheet and formatting helpers
 ui/charts.py              one sparse chart language (no grids, no legends)
 ui/auth.py                sign in, sign up, sample account, session handling
 ui/data.py                the single data layer, scoped to the signed-in account
-ui/pages.py               the five price screens
+ui/pages.py               the price screens (this month, receipt, basket, CPI, data)
 ui/profile.py             profile, budget, password, export, deletion
 ui/coach.py               the plan builder and its chat
 modules/receipt_processing/
@@ -142,16 +152,18 @@ python -m pytest -q
 ```
 
 Covers: schema constraints and cascades, product identity and alias learning, receipt parsing
-(separators, quantities, discounts, totals, dates, pack sizes), the analytics pipeline
-(weighting, index, shrinkflation, store spread, CPI rebasing), BLS/CSV parsing, the demo seed,
-and a Streamlit `AppTest` smoke run of all five screens. The OCR round-trip tests skip
-themselves when Tesseract is absent.
+(separators, quantities, discounts, totals vs. tax, dates, pack sizes, barcodes, merging two
+photos), the analytics pipeline (weighting, index, shrinkflation, store spread, CPI rebasing),
+BLS/CSV parsing, the demo seed, and a Streamlit `AppTest` smoke run of every screen. The OCR
+tests — clean samples plus blurred, tilted, shadowed, angled, cropped and two-photo receipts —
+skip themselves when Tesseract is absent.
 
 ## Deploy on Streamlit Community Cloud
 
 1. Sign in at [share.streamlit.io](https://share.streamlit.io/) with access to this repository.
 2. **Create app** → repository, branch `main`, file `app.py`.
-3. Keep `PUBLIC_DEMO=true` unless you have added authentication.
+3. Leave `PUBLIC_DEMO=true` for a shared demo basket; set `PUBLIC_DEMO=false` for accounts on
+   the SQLite file.
 4. Deploy and check the receipt upload and the basket screens.
 
 `packages.txt` installs Tesseract and Poppler in the container. Note that the hosted file
@@ -159,8 +171,13 @@ system is ephemeral: a private instance loses its SQLite file on redeploy.
 
 ## Known limits
 
-- Single user, single SQLite file. No auth, no per-user isolation, no migrations.
-- OCR is Tesseract only; handwriting and crumpled thermal paper are out of scope.
+- Single SQLite file, no migrations; each account keeps its own basket.
+- OCR is Tesseract only. Handwriting, crumpled thermal paper and faint 1990s till rolls are
+  still unreliable; those receipts need manual correction.
+- Confidence is Tesseract's self-assessment, not a guarantee: a line can be read clearly and
+  still be wrong. Only the arithmetic checks catch a wrong number.
+- A receipt cropped between two printed lines, with no visible edge, is hard to tell apart
+  from a short receipt; absence detection is keyword-based.
 - Store and product names are whatever the receipt printed.
 - Currency formatting follows `DEFAULT_CURRENCY`; no FX conversion.
 
