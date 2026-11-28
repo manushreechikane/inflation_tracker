@@ -89,8 +89,10 @@ body:has([data-testid="stSidebar"][data-collapsed="true"]) [data-testid="stExpan
   }
 }
 [data-testid="stAppViewBlockContainer"], .block-container {
-  padding: 1.1rem 2.4rem 4rem;
+  padding: 2.9rem 2.4rem 4rem;
   max-width: 1140px;
+  margin: 0 auto;
+  transition: padding 200ms ease;
 }
 
 h1, h2, h3, h4 {
@@ -146,13 +148,39 @@ hr { border-color: var(--line); }
 [data-testid="stSidebar"] {
   background: var(--sand) !important;
   border-right: 1px solid var(--line);
+}
+/* The drawer slides away, so it must also give up its layout width: padding the
+   rail off-screen only would leave a dead gutter and push the page off-centre. */
+[data-testid="stSidebar"]:not([data-collapsed="true"]) {
   width: 285px !important;
   min-width: 285px !important;
+}
+[data-testid="stSidebar"][data-collapsed="true"] {
+  width: 0 !important;
+  min-width: 0 !important;
+  border-right: 0 !important;
+  overflow: hidden;
 }
 [data-testid="stSidebarContent"] { background: transparent !important; }
 [data-testid="stSidebarUserContent"] { padding: 1.5rem 1.15rem 1.5rem; }
 [data-testid="stSidebar"] hr { border-color: rgba(47,42,32,0.1); margin: 0.9rem 0; }
-[data-testid="stSidebarCollapseButton"] button { color: var(--ink) !important; }
+/* Streamlit reveals this only on hover; keep it visible so the two directions
+   (collapse in the rail, expand on the page) always read as a pair. */
+[data-testid="stSidebarCollapseButton"], [data-testid="stSidebarCollapseButton"] button {
+  visibility: visible !important;
+}
+[data-testid="stSidebarCollapseButton"] button {
+  display: flex !important; align-items: center; justify-content: center;
+  width: 2rem !important; height: 2rem !important; border-radius: 999px;
+  border: 1px solid transparent !important; background: transparent !important;
+  color: var(--ink) !important;
+  transition: background 160ms ease, color 160ms ease, border-color 160ms ease;
+}
+[data-testid="stSidebarCollapseButton"] button:hover {
+  background: var(--panel) !important; border-color: var(--line) !important;
+  color: var(--rust) !important;
+}
+[data-testid="stSidebarCollapseButton"] button span { color: inherit !important; }
 
 .il-brand { padding-bottom: 0.2rem; }
 .il-wordmark {
