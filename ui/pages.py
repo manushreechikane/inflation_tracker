@@ -63,6 +63,8 @@ def pack_label(size, unit) -> str:
     if size is None or unit is None:
         return ""
     size = float(size)
+    if size <= 0:
+        return ""  # a misread "0G", not a zero-gram pack
     if unit in {"g", "ml"} and size >= 1000:
         return f"{size / 1000:g} {'kg' if unit == 'g' else 'L'}"
     return f"{size:g} {unit}"
@@ -410,6 +412,38 @@ def page_scan() -> None:
             value=float(parsed.get("discount_total") or 0.0), step=1.0,
         )
 
+        unread_money = [
+            label
+            for label, field in (
+                ("subtotal", "subtotal"),
+                ("tax", "tax_total"),
+                ("discount", "discount_total"),
+            )
+            if parsed.get(field) is None
+        ]
+        if unread_money:
+            st.caption(
+                "Not on the photo or not readable: " + ", ".join(unread_money) +
+                ". Those boxes show 0 because there was nothing to put in them; they are "
+                "left out of the checks and are not what gets saved."
+            )
+        if parsed["purchase_date"] is None:
+            st.caption(
+                "No purchase date was printed or readable, so today's date is filled in. "
+                "Change it above if the receipt is older."
+            )
+        receipt_currency = parsed.get("currency")
+        if receipt_currency:
+            from config.constants import SUPPORTED_CURRENCIES
+
+            shown = theme.currency_symbol()
+            if SUPPORTED_CURRENCIES.get(receipt_currency) != shown:
+                st.caption(
+                    f"This receipt is printed in {receipt_currency} "
+                    f"({SUPPORTED_CURRENCIES.get(receipt_currency, '')}), but the app shows "
+                    f"amounts in {shown} from your profile. The numbers are saved exactly as "
+                    "printed."
+                )
         st.caption(
             "⚠ marks a line the reader was unsure about. Names, quantities and prices are "
             "all editable; blank rows are ignored when you save."

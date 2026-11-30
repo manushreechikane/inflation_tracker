@@ -182,6 +182,14 @@ def normalise_lighting(gray: np.ndarray) -> np.ndarray:
     return cv2.divide(gray, background, scale=255)
 
 
+def enlarge(image: Image.Image, factor: float) -> Image.Image:
+    """A bigger copy, for when the prepared size was not enough to read."""
+    width, height = image.size
+    return image.resize(
+        (round(width * factor), round(height * factor)), Image.LANCZOS
+    )
+
+
 def _resize(gray: np.ndarray) -> tuple[np.ndarray, str | None]:
     if cv2 is None:
         return gray, None

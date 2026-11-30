@@ -66,7 +66,20 @@ def _configure_tesseract() -> None:
         pytesseract.pytesseract.tesseract_cmd = settings.TESSERACT_CMD
 
 
-def _lines_from_variant(image: Image.Image) -> list[OcrLine]:
+def _lines_from_variant(
+    image: Image.Image, config: str = "--psm 6"
+) -> list[OcrLine]:
+    """Read one prepared image into rows of words.
+
+    ``--psm 6`` (one uniform block of text) keeps a printed row together far
+    better than the default page segmentation, which reads the description
+    column and the price column as separate blocks. The parameter exists so a
+    different segmentation can be tried without copying the row rebuild.
+    """
+    return _read_lines(image, config)
+
+
+def _read_lines(image: Image.Image, config: str = "--psm 6") -> list[OcrLine]:
     """Rebuild lines from word boxes instead of trusting Tesseract's blocks.
 
     ``--psm 6`` keeps the page as one column, but Tesseract's own line grouping
@@ -76,7 +89,7 @@ def _lines_from_variant(image: Image.Image) -> list[OcrLine]:
     """
     _configure_tesseract()
     data = pytesseract.image_to_data(
-        image, config="--psm 6", output_type=pytesseract.Output.DICT
+        image, config=config, output_type=pytesseract.Output.DICT
     )
     words = []
     for index, word in enumerate(data.get("text", [])):
@@ -166,6 +179,7 @@ def _ocr_page(image: Image.Image) -> tuple[list[OcrLine], imaging.Prepared]:
     prepared = imaging.prepare(image)
     best_lines: list[OcrLine] = []
     best_score = -10_000
+    best_parsed: dict | None = None
     for variant in prepared.variants:
         # Variants are ordered cheapest-first; a clean read stops the search,
         # a doubtful one is retried on the next binarisation.
@@ -176,9 +190,22 @@ def _ocr_page(image: Image.Image) -> tuple[list[OcrLine], imaging.Prepared]:
         parsed = parse_receipt_lines(lines)
         score = _parse_score(parsed)
         if score > best_score:
-            best_lines, best_score = lines, score
+            best_lines, best_score, best_parsed = lines, score, parsed
         if _good_enough(parsed):
             break
+    if best_parsed is not None and not _good_enough(best_parsed):
+        # A small crop can still be too soft at the size the pipeline chose, so
+        # one larger read is tried before giving up on the photo.
+        larger = imaging.enlarge(prepared.variants[-1][1], 1.5)
+        lines = _lines_from_variant(larger)
+        if lines:
+            parsed = parse_receipt_lines(lines)
+            score = _parse_score(parsed)
+            if score > best_score:
+                best_lines, best_parsed = lines, parsed
+                prepared.notes.append(
+                    "read again at 1.5× because the first reading was doubtful"
+                )
     return best_lines, prepared
 
 
@@ -433,6 +460,9 @@ def parse_pack(name: str) -> tuple[float | None, str | None]:
         return None, None
     match = matches[-1]
     size = float(match.group(1))
+    if size <= 0:
+        # "0G" is a damaged letter, not a zero-gram pack.
+        return None, None
     unit = match.group(2).lower()
     if unit in MASS_UNITS:
         return round(size * MASS_UNITS[unit], 3), "g"
@@ -455,11 +485,14 @@ def parse_quantity(name: str) -> tuple[float, str]:
 
 
 def clean_name(name: str) -> str:
-    cleaned = re.sub(r"\s+", " ", name).strip(" .-*:|\\t")
+    # A price mark the photo put inside the description is not part of a name.
+    name = re.sub(r"[\u20b9$\u20ac\u00a3\u00a5]", " ", name)
+    cleaned = re.sub(r"[\[\]{}|]", " ", name)
+    cleaned = re.sub(r"\s+", " ", cleaned).strip(" .-*:|/\\t")
     # Trailing unit price left over from "Milk 2 @ 65.00" style lines.
     cleaned = re.sub(r"\s+\d+(?:[.,]\d+)?\s*@\s*$", "", cleaned)
     cleaned = re.sub(r"\s+\d+(?:[.,]\d{1,2})\s*$", "", cleaned)
-    return cleaned.strip(" .-*:|\\t")
+    return cleaned.strip(" .-*:|/\\t")
 
 
 _GLUED_PACK = re.compile(
@@ -640,6 +673,37 @@ def _is_item_name(lines: list[OcrLine], index: int, item_names: set[str]) -> boo
     return span is not None and not _product_name_ok(below[: span[0]])
 
 
+def _join_store_name(lines: list[OcrLine], indices: list[int], index: int) -> str:
+    """A shop name the reader split in two ("WHOLE" on one line, "FOODS" below).
+
+    A shop's name is printed at the top of the receipt, so only fragments in the
+    first few lines are joined.
+    """
+    text = lines[index].text.strip()
+    if len(text.split()) != 1 or len(text) < 3 or index not in indices:
+        return text
+    position = indices.index(index)
+    if position > 3:
+        return text
+    height = _line_height(lines[index])
+    words = [text]
+    for step in (-1, 1):
+        neighbour = position + step
+        if not 0 <= neighbour < len(indices):
+            continue
+        line = lines[indices[neighbour]]
+        other = line.text.strip()
+        if len(other.split()) != 1 or not re.fullmatch(r"[A-Za-z&'.-]{3,}", other):
+            continue
+        if abs(_line_height(line) - height) > 6:
+            continue
+        if step < 0:
+            words.insert(0, other)
+        else:
+            words.append(other)
+    return " ".join(words)
+
+
 def _find_store(
     lines: list[OcrLine], indices: list[int], item_names: set[str] | None = None
 ) -> str | None:
@@ -656,14 +720,15 @@ def _find_store(
         if _is_item_name(lines, index, item_names):
             continue
         if _store_like(line.text):
-            candidates.append((_line_height(line), -order, line.text.strip()))
+            candidates.append((_line_height(line), -order, line.text.strip(), index))
     if candidates:
-        return max(candidates)[2]
+        best = max(candidates)
+        return _join_store_name(lines, header, best[3])
     for index, line in enumerate(lines[:8]):
         if _is_item_name(lines, index, item_names):
             continue
         if _store_like(line.text):
-            return line.text.strip()
+            return _join_store_name(lines, list(range(min(12, len(lines)))), index)
     return None
 
 
@@ -870,6 +935,10 @@ def _make_item(
     line_unit = unit_price if unit_price is not None else round(amount / quantity, 2)
     name_confidence = _confidence_between(line, 0, start)
     price_confidence = _confidence_between(line, start, end)
+    if re.search(r"[\u20b9$\u20ac\u00a3]?\b\d{1,5}[.,]\d{2}\b", name):
+        # A second amount inside a description means two printed rows were read
+        # as one: the name is a guess even if every letter was clear.
+        name_confidence = min(54.0, name_confidence if name_confidence is not None else 54.0)
     printed = line.text if source is None else f"{source} {line.text}"
     return {
         "ocr_product_name": name,
@@ -890,6 +959,25 @@ def _make_item(
     }
 
 
+_WRAP_CONNECTORS = {"with", "and", "&", "of", "in", "the", "plus", "free", "or"}
+
+
+def _wraps_onto(item: dict, extra: str) -> bool:
+    """A description continuing onto the next line, or a second product?
+
+    A wrap is a word or two and often starts with a connector ("WITH JALAPENO
+    HUMMUS"). A new product has a capitalised name of its own; gluing it onto
+    the row above silently loses a purchase.
+    """
+    words = extra.split()
+    if len(words) <= 1:
+        return True
+    first = words[0].strip(",.").lower()
+    if not words[0][:1].isupper() or first in _WRAP_CONNECTORS:
+        return True
+    return len(item.get("ocr_product_name", "").split()) <= 1
+
+
 def _extend_name(item: dict, extra: str) -> None:
     name = _space_pack(clean_name(f"{item['ocr_product_name']} {extra}"))
     if len(name) <= len(item["ocr_product_name"]):
@@ -900,6 +988,11 @@ def _extend_name(item: dict, extra: str) -> None:
     size, unit = parse_pack(name)
     if size is not None:
         item["package_size"], item["package_unit"] = size, unit
+    # Two printed lines were joined by a guess, so the row is no longer a plain
+    # reading: mark it and keep it out of "High" confidence.
+    confidence = item.get("ocr_name_confidence")
+    item["ocr_name_confidence"] = min(54.0, confidence if confidence is not None else 54.0)
+    item["needs_review"] = True
 
 
 def _block_pairs(
@@ -991,6 +1084,7 @@ def _parse_items(
                 and items
                 and (index + 1) not in price_only
                 and _continuation_ok(name, line, items[-1])
+                and _wraps_onto(items[-1], name)
             ):
                 _extend_name(items[-1], name)
             elif _name_only_ok(text):
@@ -1506,6 +1600,23 @@ def _confidence(parsed: dict) -> dict:
     return {"name": name, "price": price, "total": total, "overall": overall}
 
 
+_CURRENCY_MARKS = {"$": "USD", "\u20b9": "INR", "\u20ac": "EUR", "\u00a3": "GBP", "\u00a5": "JPY"}
+
+
+def detect_currency(texts: list[str]) -> str | None:
+    """The currency a receipt is printed in, from its own price marks.
+
+    The app shows money in the currency on the user's profile; a receipt from
+    abroad should at least say so rather than being read as if it were local.
+    """
+    counts = {code: 0 for code in _CURRENCY_MARKS.values()}
+    for text in texts:
+        for mark, code in _CURRENCY_MARKS.items():
+            counts[code] += text.count(mark)
+    code, seen = max(counts.items(), key=lambda pair: pair[1])
+    return code if seen else None
+
+
 def parse_receipt_lines(lines: list[OcrLine], meta: dict | None = None) -> dict:
     """Parse structured fields out of OCR lines.
 
@@ -1571,6 +1682,7 @@ def parse_receipt_lines(lines: list[OcrLine], meta: dict | None = None) -> dict:
             for line in clean_lines
         ],
         "raw_text": "\n".join(texts),
+        "currency": detect_currency(texts),
         "photo_notes": list((meta or {}).get("notes", [])),
         "crop": dict((meta or {}).get("crop", {})),
     }

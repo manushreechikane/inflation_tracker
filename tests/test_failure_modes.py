@@ -114,3 +114,48 @@ def test_a_crop_that_loses_the_total_is_reported_not_guessed():
     assert parsed["receipt_total"] is None
     assert "total" in parsed["missing"]
     assert parsed["validation"]["needs_confirmation"] is True
+
+
+def test_a_price_mark_is_not_part_of_a_product_name():
+    parsed = parse_receipt(
+        "WHOLE FOODS MARKET\nORG BABY CARROTS $3.29\nJALAPENO HUMMUS $2.59\n"
+        "SUBTOTAL $5.88\nTAX $0.12\nTOTAL $6.00"
+    )
+    assert names(parsed) == {"ORG BABY CARROTS": 3.29, "JALAPENO HUMMUS": 2.59}
+    assert parsed["currency"] == "USD"
+
+
+def test_a_damaged_letter_is_not_a_zero_gram_pack():
+    parsed = parse_receipt(
+        "WHOLE FOODS MARKET\nORG BABY CARROTS 0G 3.29\nJALAPENO HUMMUS 2.59\n"
+        "SUBTOTAL 5.88\nTOTAL 5.88"
+    )
+    carrot = parsed["items"][0]
+    assert (carrot["package_size"], carrot["package_unit"]) == (None, None)
+
+
+def test_a_joined_row_is_marked_for_a_look():
+    parsed = parse_receipt(
+        "WHOLE FOODS MARKET\nORG BABY CARROTS 3.29\nWITH JALAPENO HUMMUS\n"
+        "SUBTOTAL 3.29\nTOTAL 3.29"
+    )
+    item = parsed["items"][0]
+    assert item["ocr_product_name"] == "ORG BABY CARROTS WITH JALAPENO HUMMUS"
+    assert item["needs_review"] is True
+    assert item["ocr_name_confidence"] < 55
+
+
+def test_two_products_are_never_glued_into_one_row():
+    parsed = parse_receipt(
+        "WHOLE FOODS MARKET\nORG BABY CARROTS 3.29\nSWEETFIRE BEETS\n"
+        "YOGL DETOX TEA\n4.99\nSUBTOTAL 8.28\nTOTAL 8.28"
+    )
+    assert all("SWEETFIRE BEETS" not in name for name in names(parsed))
+
+
+def test_a_shop_name_split_in_two_is_one_shop():
+    parsed = parse_receipt(
+        "WHOLE\nFOODS\n1550 N KINGSBURY ST\nORG BABY CARROTS 3.29\n"
+        "SUBTOTAL 3.29\nTOTAL 3.29"
+    )
+    assert parsed["store_name"] == "WHOLE FOODS"
