@@ -543,13 +543,20 @@ _TAX = re.compile(
     re.I,
 )
 # A tax breakdown restates the tax; it is not another tax to add to the bill.
-_TAX_RESTATE = re.compile(r"\b(total\s*tax|tax\s*total|total\s*(gst|vat|cgst|sgst))\b", re.I)
+# Whole Foods prints both "Tax/fee: 0.29" and "Tax/fee Total: 0.29", and adding
+# the two together doubles the tax on an otherwise clean receipt.
+_TAX_RESTATE = re.compile(
+    r"\b(total\s*tax|tax\s*(?:[/&]\s*fee\s*)?total|fee\s*total|"
+    r"total\s*(gst|vat|cgst|sgst))\b",
+    re.I,
+)
 _TAX_SUMMARY = re.compile(
     r"\b(tax\s*(summary|breakdown|detail|details|analysis)|vat\s*(summary|breakdown))\b",
     re.I,
 )
 _SUBTOTAL = re.compile(
-    r"\b(sub\s*-?\s*total|subtotal|total\s*before|items?[\s-]*total|merchandise|net\s*total)\b",
+    r"\b(sub\s*-?\s*total|subtotal|total\s*before|items?[\s-]*total|merchandise|"
+    r"net\s*(total|sales))\b",
     re.I,
 )
 _DISCOUNT = re.compile(
@@ -564,6 +571,10 @@ _TENDER = re.compile(
 )
 _COUNT_LINE = re.compile(
     r"\b(items?|itms|count|qty|quantity|units?|pieces|articles|lines?)\b", re.I
+)
+# The till restating an offer under the item it belongs to: "1 @ 2 for $6.00".
+_PROMO_DETAIL = re.compile(
+    r"^\s*\d+\s*(?:@|x)\s*[\d.,]+\s*(?:for|ea|each|lb|/)\b", re.I
 )
 _META_LINE = re.compile(
     r"\b(invoice|bill\s*(no|number)|gstin|hsn|sku|barcode|phone|mobile|tel|telephone|"
@@ -778,6 +789,8 @@ def classify_line(text: str) -> str:
     for role, words in _MONEY_WORDS.items():
         if _resembles(text, words):
             return role
+    if _PROMO_DETAIL.match(lowered):
+        return "promo"
     if _COUNT_LINE.search(lowered) and _price_span(text) is None:
         return "count"
     if _TENDER.search(lowered):
@@ -1051,6 +1064,8 @@ def _parse_items(
     # Lines that hold a price and nothing else belong to the name above them.
     price_only: set[int] = set()
     for candidate in indices:
+        if classify_line(lines[candidate].text) == "promo":
+            continue  # "1 @ 2 for $6.00" is not a price column
         candidate_span = _price_span(lines[candidate].text)
         if candidate_span is not None and not _product_name_ok(
             lines[candidate].text[: candidate_span[0]]
@@ -1067,9 +1082,9 @@ def _parse_items(
         role = classify_line(text)
         span = _price_span(text)
 
-        if role == "discount":
+        if role in {"discount", "promo", "subtotal"}:
             pending = None
-            continue  # a coupon printed between products
+            continue  # a coupon, an offer or the till's own net sales line
         if role != "item" and span is None and role != "text":
             pending = None
             continue
@@ -1189,17 +1204,28 @@ def _choose_total(
             abs(value - expected) <= max(0.05, round(abs(expected) * 0.005, 2))
             for expected in expectations
         )
+        # A total a little off its lines is still this bill's total: a line may
+        # be missing, or a subtotal misread. It is reported, and the arithmetic
+        # check asks about it. A total more than twice its own lines is not off
+        # by a line - it is another number wearing the word "total" (a store
+        # number, a card fragment, a line out of the blurred header).
+        stranger = False
         if matched:
             score += 3
-        elif expectations and value + 0.01 < min(expectations) * 0.98:
-            score -= 4
-        candidates.append((score, index, value, line.text))
+        elif expectations:
+            low, high = min(expectations), max(expectations)
+            if value + 0.01 < low * 0.98:
+                score -= 4
+            if value - 0.01 > high * 2 + 1:
+                stranger = True
+        candidates.append((score, index, value, line.text, stranger))
 
-    if not candidates:
+    usable = [candidate for candidate in candidates if not candidate[4]]
+    if not usable:
         return None, None, "none"
 
-    best = max(candidates, key=lambda candidate: (candidate[0], candidate[1]))
-    score, _, value, text = best
+    best = max(usable, key=lambda candidate: (candidate[0], candidate[1]))
+    score, _, value, text, _ = best
     if score >= 5:
         strength = "explicit"
     elif score >= 2:
@@ -1272,8 +1298,8 @@ def _financial_lines(lines: list[OcrLine], items_total: float) -> dict:
                 value, negative = abs(values[-1]), False
             else:
                 continue
-            if value <= 0:
-                continue
+            # A printed "Total Savings: 0.00" is a real reading of the paper.
+            # Dropping it made the form claim the discount was not on the photo.
             discount_texts.append(text)
             if negative:
                 discount_components.append(value)

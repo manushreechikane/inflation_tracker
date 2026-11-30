@@ -159,3 +159,102 @@ def test_a_shop_name_split_in_two_is_one_shop():
         "SUBTOTAL 3.29\nTOTAL 3.29"
     )
     assert parsed["store_name"] == "WHOLE FOODS"
+
+
+# --------------------------------------------------------------------------- #
+# The real photo this round was diagnosed from
+# --------------------------------------------------------------------------- #
+
+# Transcribed from a Whole Foods Market photo. The date sits in a blurred band
+# at the top of that photo, which is why it is null below: leaving it blank for
+# the shopper to fill is the correct reading, not writing in today's date.
+WHOLE_FOODS_PHOTO = """WHOLE FOODS MARKET
+America's Healthiest Grocery Store
+Food/Beverage
+GRMNY OG BABY CARROTS 3.29 F
+WFM JALAPENO HUMMUS 2.59 F
+LVBTS SWEETPE BEETS 4.99 F
+YOGI DETOX TEA 3.00 T
+1 @ 2 for $6.00
+Subtotal: 13.87
+Total Savings: 0.00
+Net Sales: 13.87
+Tax/fee: 0.29
+Total: 14.16
+Sold Items: 4
+Paid: VISA 14.16
+Tax/Fee Summary
+KING COUNT 3.10 0.09
+WASHINGTON 6.50 0.20
+Tax/fee Total: 0.29
+Purchase $ 14.16"""
+
+# Ground truth for that photo, checked against the paper by hand.
+WHOLE_FOODS_GROUND_TRUTH = {
+    "store_name": "WHOLE FOODS MARKET",
+    "purchase_date": None,
+    "subtotal": 13.87,
+    "discount_total": 0.0,
+    "tax_total": 0.29,
+    "receipt_total": 14.16,
+    "items": {
+        "GRMNY OG BABY CARROTS": 3.29,
+        "WFM JALAPENO HUMMUS": 2.59,
+        "LVBTS SWEETPE BEETS": 4.99,
+        "YOGI DETOX TEA": 3.00,
+    },
+}
+
+
+def test_a_real_whole_foods_photo_reads_what_the_paper_prints():
+    parsed = parse_receipt(WHOLE_FOODS_PHOTO)
+    truth = WHOLE_FOODS_GROUND_TRUTH
+    assert parsed["store_name"] == truth["store_name"]
+    assert parsed["purchase_date"] is truth["purchase_date"]
+    assert names(parsed) == truth["items"]
+    assert parsed["subtotal"] == truth["subtotal"]
+    assert parsed["tax_total"] == truth["tax_total"]
+    assert parsed["discount_total"] == truth["discount_total"]
+    assert parsed["receipt_total"] == truth["receipt_total"]
+    assert parsed["total_strength"] == "explicit"
+    assert parsed["validation"]["ok"] is True
+
+
+def test_the_tax_line_and_the_tax_total_are_one_figure():
+    """Whole Foods prints both "Tax/fee" and "Tax/fee Total"; not 0.58."""
+    assert parse_receipt(WHOLE_FOODS_PHOTO)["tax_total"] == 0.29
+
+
+def test_an_offer_restated_under_an_item_is_not_a_product():
+    parsed = parse_receipt(WHOLE_FOODS_PHOTO)
+    assert "2 FOR" not in names(parsed)
+    assert len(parsed["items"]) == 4
+    assert parsed["items_total"] == 13.87
+
+
+def test_a_printed_zero_discount_is_a_reading_not_a_gap():
+    parsed = parse_receipt(WHOLE_FOODS_PHOTO)
+    assert parsed["discount_total"] == 0.0
+    assert "discount" not in parsed["review_fields"]
+
+
+def test_a_number_too_large_to_total_the_lines_is_not_the_total():
+    """The exact shape that produced 90.23: the subtotal line lost, one item
+    line lost, and a stray number next to the word TOTAL. Ask, do not guess."""
+    parsed = parse_receipt(
+        "FOODS\nFood/Beverage\n"
+        "GRMNY OG BABY CARROTS 3.29 F\nWFM JALAPENO HUMMUS 2.59 F\n"
+        "LVBTS SWEETPE BEETS 4.99 F\nYOGI DETOX TEA 3.00 T\n"
+        "1 @ 2 for $6.00\nTotal Savings: 0.00\nNet Sales: 13.87\n"
+        "Tax/fee: 0.29\nTotal: 90.23\nSold Items: 4\n"
+        "Paid: VISA 14.16\nTax/Fee Summary\nKING COUNT 3.10 0.09\n"
+        "Tax/fee Total: 0.29\nPurchase $ 14.16"
+    )
+    assert parsed["receipt_total"] is None
+    assert parsed["total_strength"] == "none"
+    assert parsed["sections"]["total"]["status"] == "unreadable"
+    assert "total" in parsed["review_fields"]
+    assert parsed["validation"]["needs_confirmation"] is True
+    # The rest of the bill is still read, so only the total has to be asked for.
+    assert parsed["subtotal"] == 13.87
+    assert parsed["tax_total"] == 0.29

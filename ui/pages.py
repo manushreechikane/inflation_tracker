@@ -389,9 +389,12 @@ def page_scan() -> None:
             "Store" + (" ⚠" if "store" in review else ""),
             value=parsed["store_name"] or "",
         )
+        # Left empty when the date could not be read. Filling in today would
+        # quietly file an old receipt under this month and skew the inflation
+        # maths, so the form asks instead of guessing.
         purchase_date = date_col.date_input(
             "Purchase date" + (" ⚠" if "date" in review else ""),
-            value=parsed["purchase_date"] or date.today(),
+            value=parsed["purchase_date"],
         )
         receipt_total = total_col.number_input(
             f"Receipt total ({theme.currency_symbol()})"
@@ -423,14 +426,15 @@ def page_scan() -> None:
         ]
         if unread_money:
             st.caption(
-                "Not on the photo or not readable: " + ", ".join(unread_money) +
-                ". Those boxes show 0 because there was nothing to put in them; they are "
-                "left out of the checks and are not what gets saved."
+                "The reader found no " + ", ".join(unread_money) + " on this photo. "
+                "That is a limit of the reader, not proof the line is missing: it may be "
+                "printed and simply not read. Those boxes show 0 so the form works — "
+                "leave them if the receipt has no such line, or type the printed figure."
             )
         if parsed["purchase_date"] is None:
             st.caption(
-                "No purchase date was printed or readable, so today's date is filled in. "
-                "Change it above if the receipt is older."
+                "No purchase date could be read from this photo, so it is left blank "
+                "rather than guessed. Set it above before saving."
             )
         receipt_currency = parsed.get("currency")
         if receipt_currency:
@@ -488,6 +492,11 @@ def page_scan() -> None:
             st.error(
                 "Confirm the flagged fields first — something is missing or the money does "
                 "not reconcile."
+            )
+            return
+        if purchase_date is None:
+            st.error(
+                "Set the purchase date above — it could not be read from the photo."
             )
             return
         cleaned: list[dict] = []
