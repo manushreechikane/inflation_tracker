@@ -1,0 +1,28 @@
+{
+  "image": "whole_foods_01.jpg",
+  "image_size": [400, 1026],
+  "source": "Phone photo of a Whole Foods Market paper receipt, read by hand from the paper.",
+  "store_name": "WHOLE FOODS MARKET",
+  "purchase_date": null,
+  "items": [
+    {"name": "GRMNY OG BABY CARROTS", "price": 3.29, "tax_class": "F"},
+    {"name": "WFM JALAPENO HUMMUS", "price": 2.59, "tax_class": "F"},
+    {"name": "LVBTS SWEETPE BEETS", "price": 4.99, "tax_class": "F"},
+    {"name": "YOGI DETOX TEA", "price": 3.0, "tax_class": "T"}
+  ],
+  "sold_items": 4,
+  "subtotal": 13.87,
+  "discount_total": 0.0,
+  "tax_total": 0.29,
+  "receipt_total": 14.16,
+  "payment_total": 14.16,
+  "tax_breakdown": [
+    {"label": "KING COUNT 3.10", "amount": 0.09},
+    {"label": "WASHINGTON 6.50", "amount": 0.2}
+  ],
+  "notes": [
+    "The date band at the top of the photo is blurred out, so purchase_date is null on purpose: the field is left blank for the shopper, never filled with today's date.",
+    "Everything above was transcribed from the printed paper, not from any OCR run.",
+    "This file is test ground truth only. No application code reads it."
+  ]
+}
