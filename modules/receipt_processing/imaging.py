@@ -282,8 +282,18 @@ def prepare(image: Image.Image) -> Prepared:
 
     angle = estimate_skew(gray)
     if abs(angle) >= 0.4:
-        gray = rotate(gray, angle)
-        notes.append(f"deskewed by {angle:+.1f}°")
+        # Rotating the wrong way doubles a tilt instead of removing it, so only
+        # keep the correction when the paper actually comes out more level.
+        candidate = rotate(gray, angle)
+        residual = estimate_skew(candidate)
+        if abs(residual) < abs(angle) - 0.2:
+            gray = candidate
+            notes.append(f"deskewed by {angle:+.1f}°")
+        else:
+            notes.append(
+                f"left the {angle:+.1f}° tilt in place: straightening it made "
+                "the print less level"
+            )
 
     gray = normalise_lighting(gray)
     notes.append("flattened shadows and uneven light")

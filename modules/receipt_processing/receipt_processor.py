@@ -19,6 +19,7 @@ import io
 import re
 from dataclasses import dataclass
 from datetime import date, datetime
+from difflib import SequenceMatcher
 from pathlib import Path
 
 import pytesseract
@@ -618,24 +619,75 @@ def _store_like(text: str) -> bool:
     return True
 
 
-def _find_store(lines: list[OcrLine], indices: list[int]) -> str | None:
+def _normalised_name(text: str) -> str:
+    return re.sub(r"[^a-z0-9]+", " ", text.lower()).strip()
+
+
+def _is_item_name(lines: list[OcrLine], index: int, item_names: set[str]) -> bool:
+    """A header line that is really the first product, not the shop.
+
+    When the price under a product was unreadable, the product itself falls
+    inside the header region. A shop name never reappears as a purchase line.
+    """
+    text = _normalised_name(lines[index].text)
+    if text and text in {_normalised_name(name) for name in item_names}:
+        return True
+    if index + 1 >= len(lines):
+        return False
+    below = lines[index + 1].text
+    span = _price_span(below)
+    # A name printed directly above a bare price is a purchase, not a shop.
+    return span is not None and not _product_name_ok(below[: span[0]])
+
+
+def _find_store(
+    lines: list[OcrLine], indices: list[int], item_names: set[str] | None = None
+) -> str | None:
     """The shop name from the header, chosen by print size, not by order.
 
     An address line ("1550 N KINGSBURY ST") is full of letters too; the shop's
     own name is usually printed larger than anything around it.
     """
+    item_names = item_names or set()
     candidates = []
     header = indices[:12] if indices else list(range(min(12, len(lines))))
     for order, index in enumerate(header):
         line = lines[index]
+        if _is_item_name(lines, index, item_names):
+            continue
         if _store_like(line.text):
             candidates.append((_line_height(line), -order, line.text.strip()))
     if candidates:
         return max(candidates)[2]
-    for line in lines[:8]:
+    for index, line in enumerate(lines[:8]):
+        if _is_item_name(lines, index, item_names):
+            continue
         if _store_like(line.text):
             return line.text.strip()
     return None
+
+
+_MONEY_WORDS = {
+    "total": ("total", "balance", "payable", "amount"),
+    "subtotal": ("subtotal", "merchandise", "sub"),
+    "tax": ("tax", "taxable", "vat", "gst"),
+    "tender": ("payment", "tendered", "visa", "mastercard", "card"),
+}
+
+
+def _resembles(text: str, words: tuple[str, ...], threshold: float = 0.8) -> bool:
+    """A word a tired print or a soft photo turned into a near-miss.
+
+    "TOTRL 14.16" is still the total: one damaged letter must not turn a money
+    row into a product just because it kept its price.
+    """
+    for token in re.findall(r"[a-z]{4,}", text.lower()):
+        for word in words:
+            if abs(len(token) - len(word)) <= 2 and SequenceMatcher(
+                None, token, word
+            ).ratio() >= threshold:
+                return True
+    return False
 
 
 def classify_line(text: str) -> str:
@@ -658,6 +710,9 @@ def classify_line(text: str) -> str:
         return "discount"
     if _GRAND_TOTAL.search(lowered):
         return "total"
+    for role, words in _MONEY_WORDS.items():
+        if _resembles(text, words):
+            return role
     if _COUNT_LINE.search(lowered) and _price_span(text) is None:
         return "count"
     if _TENDER.search(lowered):
@@ -700,6 +755,15 @@ def segment_lines(lines: list[OcrLine]) -> dict:
             ),
             None,
         )
+        if items_start is not None:
+            # The product list begins with the first name of the run, not the
+            # last one whose price happened to survive.
+            while (
+                items_start > 0
+                and roles[items_start - 1] == "text"
+                and _name_only_ok(lines[items_start - 1].text)
+            ):
+                items_start -= 1
     if items_start is None:
         summary_start = next(
             (index for index, role in enumerate(roles) if role in _SUMMARY_ROLES),
@@ -838,6 +902,42 @@ def _extend_name(item: dict, extra: str) -> None:
         item["package_size"], item["package_unit"] = size, unit
 
 
+def _block_pairs(
+    lines: list[OcrLine], indices: list[int], price_only: set[int]
+) -> tuple[dict[int, int], set[int]]:
+    """Pair a block of names with an equally long block of prices below it.
+
+    A tilted photo or a narrow column makes Tesseract print every name first
+    and every price afterwards. Pairing the equal-length runs in order keeps
+    the receipt's own sequence; pairing each price with whatever name happens
+    to precede it gives the first item its neighbour's price.
+    """
+    pairs: dict[int, int] = {}
+    consumed: set[int] = set()
+    position = 0
+    while position < len(indices):
+        start = position
+        while position < len(indices):
+            index = indices[position]
+            if index in price_only or classify_line(lines[index].text) != "text":
+                break
+            if not _name_only_ok(lines[index].text):
+                break
+            position += 1
+        names = indices[start:position]
+        price_start = position
+        while position < len(indices) and indices[position] in price_only:
+            position += 1
+        prices = indices[price_start:position]
+        if names and len(names) == len(prices):
+            for name_index, price_index in zip(names, prices):
+                pairs[price_index] = name_index
+                consumed.add(name_index)
+        elif position == start:
+            position += 1
+    return pairs, consumed
+
+
 def _parse_items(
     lines: list[OcrLine], indices: list[int] | None = None
 ) -> tuple[list[dict], list[dict]]:
@@ -864,6 +964,10 @@ def _parse_items(
         ):
             price_only.add(candidate)
 
+    # When the description column and the price column were read as two
+    # separate blocks, order is the only thing left to pair them by.
+    paired, consumed_names = _block_pairs(lines, indices, price_only)
+
     for index in indices:
         line = lines[index]
         text = line.text
@@ -878,6 +982,9 @@ def _parse_items(
             continue
 
         if span is None:
+            if index in consumed_names:
+                pending = None
+                continue
             name = clean_name(text)
             if (
                 last_index == index - 1
@@ -895,7 +1002,16 @@ def _parse_items(
         start, end, amount = span
         raw_name = text[:start]
         item = None
-        if _product_name_ok(raw_name) and role == "item":
+        if index in paired:
+            name_line = lines[paired[index]]
+            item = _make_item(
+                name_line.text, amount, line, start, end, source=name_line.text
+            )
+            if item is not None:
+                item["ocr_name_confidence"] = _confidence_between(
+                    name_line, 0, len(name_line.text)
+                )
+        elif _product_name_ok(raw_name) and role == "item":
             item = _make_item(raw_name, amount, line, start, end)
         elif pending is not None and index == pending["index"] + 1:
             # The name was printed on the line above and the price below it.
@@ -956,7 +1072,10 @@ def _choose_total(
             continue
         values = [value for value in _money_values(line.text) if value > 0]
         if not values:
-            continue
+            below = _bare_amount_below(lines, index)
+            if below is None or below <= 0:
+                continue
+            values = [below]
         value = max(values)
         lowered = line.text.lower()
         score = 0
@@ -996,6 +1115,21 @@ def _choose_total(
     return value, text, strength
 
 
+def _bare_amount_below(lines: list[OcrLine], index: int) -> float | None:
+    """The amount a till printed on the line under its label.
+
+    A soft photo often splits "SUBTOTAL 13.87" into "SUBTOTAL" and "13.87".
+    The amount belongs to the label directly above it, and to nothing else.
+    """
+    if index + 1 >= len(lines):
+        return None
+    below = lines[index + 1].text
+    span = _price_span(below)
+    if span is None or _product_name_ok(below[: span[0]]):
+        return None
+    return span[2]
+
+
 def _financial_lines(lines: list[OcrLine], items_total: float) -> dict:
     """Read the bill's arithmetic: subtotal, tax, discount and final total.
 
@@ -1013,16 +1147,19 @@ def _financial_lines(lines: list[OcrLine], items_total: float) -> dict:
     payment_total = None
     tax_summary_seen = False
 
-    for line in lines:
+    for index, line in enumerate(lines):
         text = line.text
         role = classify_line(text)
+        values = [value for value in _money_values(text) if value > 0]
+        if not values and role in {"subtotal", "tax", "tax_total", "discount", "tender"}:
+            below = _bare_amount_below(lines, index)
+            if below is not None:
+                values = [below]
         if role == "subtotal":
-            values = [value for value in _money_values(text) if value > 0]
             if values:
                 subtotal = max(values)
                 subtotal_text = text
         elif role in {"tax", "tax_total"}:
-            values = [value for value in _money_values(text) if value > 0]
             if not values:
                 continue
             value = max(values)
@@ -1035,18 +1172,20 @@ def _financial_lines(lines: list[OcrLine], items_total: float) -> dict:
             tax_summary_seen = True
         elif role == "discount":
             span = amount_span(text)
-            if span is None:
+            if span is not None:
+                value, negative = abs(span[2]), _is_negative(text, span[0])
+            elif values:
+                value, negative = abs(values[-1]), False
+            else:
                 continue
-            value = abs(span[2])
             if value <= 0:
                 continue
             discount_texts.append(text)
-            if _is_negative(text, span[0]):
+            if negative:
                 discount_components.append(value)
             else:
                 discount_stated.append(value)
         elif role == "tender":
-            values = [value for value in _money_values(text) if value > 0]
             if values:
                 payment_total = payment_total or max(values)
 
@@ -1066,6 +1205,18 @@ def _financial_lines(lines: list[OcrLine], items_total: float) -> dict:
     total, total_text, strength = _choose_total(
         lines, subtotal, tax or 0.0, discount or 0.0, items_total
     )
+
+    # A figure that cannot belong to this bill is not a reading: a lost decimal
+    # point turns 13.87 into 1387, and a tax larger than the total is not tax.
+    # Drop it so the field is reported as unreadable instead of saved wrong.
+    if total is not None:
+        ceiling = max(float(total), float(items_total or 0.0))
+        if subtotal is not None and float(subtotal) > ceiling * 2 + 1:
+            subtotal, subtotal_text = None, None
+        if tax is not None and float(tax) > float(total) + 0.05:
+            tax = None
+        if discount is not None and float(discount) > float(total) + 0.05:
+            discount = None
     return {
         "subtotal": round(subtotal, 2) if subtotal is not None else None,
         "subtotal_text": subtotal_text,
@@ -1375,8 +1526,10 @@ def parse_receipt_lines(lines: list[OcrLine], meta: dict | None = None) -> dict:
             purchase_date = found
             break
 
-    store_name = _find_store(clean_lines, regions["header"])
     items, unreadable_lines = _parse_items(clean_lines, regions["items"])
+    store_name = _find_store(
+        clean_lines, regions["header"], {item["ocr_product_name"] for item in items}
+    )
     items_total = round(sum(item["ocr_total_price"] for item in items), 2)
     financials = _financial_lines(clean_lines, items_total)
     discount_total = financials["discount_total"]
