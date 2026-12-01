@@ -99,6 +99,53 @@ def reference_text(path: Path, psm: int) -> str:
     return pytesseract.image_to_string(flat, config=f"--oem 1 --psm {psm}")
 
 
+def expected_tokens(expected: dict) -> list[tuple[str, str]]:
+    """Every string the printed paper carries, with the name it is checked as.
+
+    Names are matched by their last word (the product noun), the money by its
+    two decimal places. A token table of whole lines would only say "no" for
+    both a missing product and a single damaged letter.
+    """
+    tokens: list[tuple[str, str]] = []
+    store = (expected.get("store_name") or "").split()
+    if store:
+        tokens.append((f"store {store[0]}", store[0]))
+        if store[-1] != store[0]:
+            tokens.append((f"store {store[-1]}", store[-1]))
+    for item in expected.get("items", []):
+        word = item["name"].split()[-1]
+        tokens.append((f"name {word}", word))
+    for item in expected.get("items", []):
+        tokens.append((f"price {item['price']:.2f}", f"{item['price']:.2f}"))
+    for key in ("subtotal", "tax_total", "receipt_total"):
+        value = expected.get(key)
+        if value is not None:
+            tokens.append((f"{key} {value:.2f}", f"{value:.2f}"))
+    tokens.append(("count Sold", "Sold"))
+    tokens.append(("count Items", "Items"))
+    return tokens
+
+
+def coverage_table(texts: dict[str, str], tokens: list[tuple[str, str]]) -> None:
+    """Which expected string survived into each text, one row per string."""
+    labels = list(texts)
+    widths = [max(len(name), 12) for name in labels]
+    header = "".join(f"{name[:width]:>{width}}" for name, width in zip(labels, widths))
+    print(f"{'expected string':<22}{header}")
+    for label, token in tokens:
+        needle = token.lower()
+        marks = "".join(
+            f"{('yes' if needle in texts[name].lower() else '-'):>{width}}"
+            for name, width in zip(labels, widths)
+        )
+        print(f"{label:<22}{marks}")
+    hits = "".join(
+        f"{sum(1 for _, t in tokens if t.lower() in texts[name].lower()):>{width}}"
+        for name, width in zip(labels, widths)
+    )
+    print(f"{'found':<22}{hits}  of {len(tokens)}")
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("image", nargs="?", default=str(DEFAULT_IMAGE))
@@ -160,6 +207,10 @@ def main() -> int:
     print(f"tesseract {pytesseract.get_tesseract_version()}")
     print(f"cmd       {pytesseract.pytesseract.tesseract_cmd}")
     raw_by_variant: dict[str, str] = {}
+    reference_by_psm: dict[int, str] = {}
+    if not args.no_reference:
+        for psm in (4, 6):
+            reference_by_psm[psm] = reference_text(path, psm)
     for name, picture in prepared.variants:
         config = "--psm 6"
         print(f"\n--- variant '{name}'  config='{config}'")
@@ -174,6 +225,17 @@ def main() -> int:
             picture, config=config, output_type=pytesseract.Output.DICT
         )
         dump_words(word_data, args.words)
+
+    hr("STAGE 3b  which expected strings survived into each raw text")
+    columns = {f"{name[0].upper()}{name[1:]} psm6": text
+               for name, text in raw_by_variant.items()}
+    columns.update({f"ref{psm}x3 psm{psm}": text
+                    for psm, text in reference_by_psm.items()})
+    truth_path = Path(args.expected)
+    tokens = FALLBACK_TOKENS
+    if truth_path.exists():
+        tokens = expected_tokens(json.loads(truth_path.read_text()))
+    coverage_table(columns, tokens)
 
     hr("STAGE 4  line rebuild  (_read_lines: word boxes clustered by centre)")
     for name, picture in prepared.variants:
@@ -271,7 +333,7 @@ def main() -> int:
         for psm in (4, 6):
             config = f"--oem 1 --psm {psm}"
             print(f"\n--- reference config='{config}'")
-            text = reference_text(path, psm)
+            text = reference_by_psm.get(psm) or reference_text(path, psm)
             print(f"image_to_string returned {len(text)} characters, "
                   f"{len(text.splitlines())} lines")
             print("---8<--- reference raw text ---8<---")
