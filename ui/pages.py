@@ -30,7 +30,7 @@ from modules.receipt_processing.receipt_processor import (
     parse_receipt_images,
     parse_receipt_lines,
 )
-from modules.receipt_processing.vision_reader import (
+from modules.receipt_processing.vision_adapter import (
     is_configured as vision_configured,
     reader_from_streamlit,
 )
@@ -435,15 +435,18 @@ def page_scan() -> None:
 
     if validation["flags"]:
         for check in validation["checks"]:
-            if check["status"] == "ok":
+            if check["status"] != "warn":
                 continue
             theme.alert(
-                "Check this before saving" if check["status"] == "warn"
-                else "This cannot be saved unconfirmed",
-                theme.esc(check["detail"]),
+                "Check this before saving", theme.esc(check["detail"])
             )
     else:
         theme.note("The lines, the subtotal, the tax and the total all agree.")
+    # Informational checks never hold a receipt back: they say why a check could
+    # not run, or that the two readers saw a line differently.
+    for check in validation["checks"]:
+        if check["status"] == "info":
+            theme.note(theme.esc(check["detail"]))
 
     theme.section("Check the lines", "everything here is editable")
     items = parsed["items"] or [{

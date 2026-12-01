@@ -1884,23 +1884,24 @@ def _parse_with_vision(files: list[tuple[str, bytes]], on_device: dict, reader) 
         return on_device
 
     try:
-        payload = reader.read(blob)
+        reading = reader.read(blob)
     except Exception as exc:  # a reader must never take the app down
-        payload = None
+        reading = None
         on_device.setdefault("photo_notes", []).append(
             f"the AI reader failed ({exc.__class__.__name__}); read on device instead"
         )
         return on_device
 
-    if payload is None:
+    if reading is None or getattr(reading, "status", "") == "error":
+        reason = getattr(reading, "error", None) or "no usable answer"
         on_device.setdefault("photo_notes", []).append(
-            "the AI reader returned nothing usable; read on device instead"
+            f"the AI reader could not read this photo ({reason}); read on device instead"
         )
         return on_device
 
-    from modules.receipt_processing.vision_reconcile import to_parsed
+    from modules.receipt_processing.vision_adapter import to_parsed
 
-    parsed = to_parsed(payload, tesseract=on_device)
+    parsed = to_parsed(reading, tesseract=on_device)
     parsed["photo_notes"] = (
         list(on_device.get("photo_notes") or []) + list(parsed["photo_notes"])
     )

@@ -1,452 +1,532 @@
-"""Vision-model receipt reading: the primary reader when the owner enables it.
+"""
+vision_reader.py - vision-first receipt reader with arithmetic verification.
 
-Tesseract reads a poor phone photo badly: it fuses a printed tax flag into the
-price, drops a row whose amount is on the next line, and cannot tell a
-restated tax from a second one. A vision model reads the layout rather than
-the pixels, so it is offered as the primary reader, with the Tesseract
-pipeline kept unchanged as the fallback and as a cross-check.
+Flow:  image bytes -> prepare_image() -> Gemini REST call -> strict JSON parse
+       -> normalize() -> reconcile() (arithmetic checks) -> VisionResult.
 
-Nothing here invents a value. A field the model cannot see is null, a response
-that does not match the schema is rejected outright, and every number is
-reconciled in ``vision_reconcile`` before the app shows it.
+Design rules
+- The model transcribes; it is never trusted blindly. Every result is checked
+  against the receipt's own arithmetic (items vs subtotal, subtotal + tax vs
+  total, payment vs total, printed item count, tax breakdown).
+- Missing values stay None. Nothing is defaulted to 0 or to today's date.
+- read_receipt() never raises: on any failure it returns status="error" so the
+  caller can fall back to the existing Tesseract pipeline.
+- No receipt-specific strings live in this file.
+
+Dependencies: requests, Pillow (both normally already installed with Streamlit).
 """
 from __future__ import annotations
 
 import base64
+import datetime as _dt
 import io
 import json
+import re
 import time
-from typing import Callable
+from dataclasses import dataclass, field
+from typing import Any, Callable, Optional
 
-import requests
-from PIL import Image, ImageOps
-
-MAX_LONG_SIDE = 1600
-JPEG_QUALITY = 90
-DEFAULT_TIMEOUT = 30
+MAX_LONG_SIDE = 1600          # downscale only, never upscale
+TOL_CENTS = 2                 # arithmetic tolerance
 ENDPOINT = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
-MONEY_TOLERANCE = 0.02
 
 PROMPT = """You are a receipt transcription engine. Read the attached grocery receipt
-photo and return ONLY JSON matching the schema. Rules: (1) Transcribe exactly
-what is printed; do not correct, expand abbreviations, or guess. (2) If a
-field is not visible or not legible, use null. Never invent or compute values
-that are not printed. (3) An item is a purchased product only. Subtotal, tax,
-savings, totals, payment, tax summaries, item counts, barcodes and store info
-are not items. (4) If an item's price is on the following detail line (for
-example '1 @ 2 for $6.00   $3.00 T'), attach the amount at the far right of
-that line to the item above it and put the detail text in `detail`. (5) Keep
-printed tax flags (T, F, B...) in `tax_flag`. (6) Discounts are negative.
-(7) Give a date only if fully legible and unambiguous; otherwise null, with
-the printed text in `date_text`. (8) Set `legibility` to clear, partial or
-poor for each item. Set receipt_cropped.top/bottom true if parts of the
-receipt are cut off. (9) Never output card numbers or personal data."""
+photo and return ONLY one JSON object, no commentary, matching this schema:
+
+{
+ "store_name": string|null,
+ "date": "YYYY-MM-DD"|null,
+ "date_text": string|null,
+ "currency": ISO 4217 code|null,
+ "items": [{"name": string, "quantity": number|null, "unit_price": number|null,
+            "line_price": number|null, "tax_flag": string|null,
+            "detail": string|null, "legibility": "clear"|"partial"|"poor"}],
+ "subtotal": number|null, "discount_total": number|null,
+ "tax_total": number|null, "receipt_total": number|null,
+ "item_count_printed": integer|null,
+ "payment": {"method": string|null, "amount": number|null},
+ "tax_breakdown": [{"name": string|null, "rate": number|null,
+                    "taxable": number|null, "tax": number|null}],
+ "receipt_cropped": {"top": boolean, "bottom": boolean}
+}
+
+Rules:
+1. Transcribe exactly what is printed. Do not correct, expand abbreviations or guess.
+2. If a field is not visible or not legible use null. Never invent values and never
+   compute values that are not printed.
+3. An item is a purchased product only. Subtotal, tax, savings, totals, payment,
+   tax summaries, item counts, barcodes and store details are not items.
+4. If an item's price is on the following detail line (for example a line like
+   "1 @ 2 for $6.00   $3.00 T"), attach the amount at the far right of that line
+   to the item above it and put the detail text in "detail".
+5. Keep printed tax flags (T, F, B ...) in "tax_flag".
+6. Discount or coupon lines are items with a negative line_price.
+7. Give "date" only if it is fully legible and unambiguous; otherwise null, with
+   the printed text in "date_text".
+8. Set "legibility" to clear, partial or poor for every item. Set
+   receipt_cropped.top / .bottom to true if parts of the receipt are cut off.
+9. Amounts are plain numbers with a dot decimal, without currency symbols.
+10. Never output card numbers or personal data."""
 
 
 class VisionError(Exception):
-    """A vision response that cannot be used."""
+    """Transport / API problem."""
 
 
-class VisionSchemaError(VisionError):
-    """The model returned JSON that does not follow the schema."""
+class ReceiptParseError(Exception):
+    """The model answered, but not with a usable receipt object."""
 
 
-def _money(name: str) -> dict:
-    return {"type": "NUMBER", "nullable": True, "description": name}
+# --------------------------------------------------------------------------
+# image preparation
+# --------------------------------------------------------------------------
+def prepare_image(image_bytes: bytes) -> bytes:
+    """Fix EXIF orientation, strip all metadata, downscale to MAX_LONG_SIDE, JPEG q90."""
+    from PIL import Image, ImageOps
 
-
-def _text(name: str) -> dict:
-    return {"type": "STRING", "nullable": True, "description": name}
-
-
-_ITEM_PROPERTIES = {
-    "name": {"type": "STRING", "description": "printed description, verbatim"},
-    "quantity": {"type": "NUMBER", "nullable": True},
-    "unit_price": _money("printed unit price"),
-    "line_price": _money("amount charged for this line"),
-    "tax_flag": _text("printed tax flag, e.g. T or F"),
-    "detail": _text("offer or detail line printed under the item"),
-    "legibility": {"type": "STRING", "enum": ["clear", "partial", "poor"]},
-}
-
-_TAX_PROPERTIES = {
-    "name": {"type": "STRING"},
-    "rate": {"type": "NUMBER", "nullable": True},
-    "taxable": _money("taxable amount"),
-    "tax": _money("tax charged"),
-}
-
-SCHEMA = {
-    "type": "OBJECT",
-    "properties": {
-        "store_name": _text("shop name as printed"),
-        "date": _text("YYYY-MM-DD only when fully legible, else null"),
-        "date_text": _text("the date as printed, even when ambiguous"),
-        "currency": _text("ISO 4217 code when printed or unambiguous"),
-        "items": {
-            "type": "ARRAY",
-            "items": {
-                "type": "OBJECT",
-                "properties": _ITEM_PROPERTIES,
-                "required": ["name", "quantity", "unit_price", "line_price",
-                             "tax_flag", "detail", "legibility"],
-                "propertyOrdering": list(_ITEM_PROPERTIES),
-            },
-        },
-        "subtotal": _money("printed subtotal"),
-        "discount_total": _money("printed discount, negative"),
-        "tax_total": _money("printed tax total"),
-        "receipt_total": _money("printed final total"),
-        "item_count_printed": {"type": "INTEGER", "nullable": True},
-        "payment": {
-            "type": "OBJECT",
-            "properties": {"method": _text("cash, card, UPI, ..."),
-                           "amount": _money("amount paid")},
-            "required": ["method", "amount"],
-            "propertyOrdering": ["method", "amount"],
-        },
-        "tax_breakdown": {
-            "type": "ARRAY",
-            "items": {
-                "type": "OBJECT",
-                "properties": _TAX_PROPERTIES,
-                "required": ["name", "rate", "taxable", "tax"],
-                "propertyOrdering": list(_TAX_PROPERTIES),
-            },
-        },
-        "receipt_cropped": {
-            "type": "OBJECT",
-            "properties": {"top": {"type": "BOOLEAN"}, "bottom": {"type": "BOOLEAN"}},
-            "required": ["top", "bottom"],
-            "propertyOrdering": ["top", "bottom"],
-        },
-    },
-    "required": [
-        "store_name", "date", "date_text", "currency", "items", "subtotal",
-        "discount_total", "tax_total", "receipt_total", "item_count_printed",
-        "payment", "tax_breakdown", "receipt_cropped",
-    ],
-    "propertyOrdering": [
-        "store_name", "date", "date_text", "currency", "items", "subtotal",
-        "discount_total", "tax_total", "receipt_total", "item_count_printed",
-        "payment", "tax_breakdown", "receipt_cropped",
-    ],
-}
-
-
-# --------------------------------------------------------------------------- #
-# The image that is sent
-# --------------------------------------------------------------------------- #
-
-def prepare_image(data: bytes) -> bytes:
-    """Fix EXIF rotation, strip all metadata, cap the long side, re-encode.
-
-    A phone photo carries the camera model, often GPS, and sometimes a
-    thumbnail of the scene. None of that goes to a third party, and shrinking
-    a large photo keeps the upload quick without inventing pixels: it is never
-    upscaled.
-    """
-    with Image.open(io.BytesIO(data)) as opened:
-        opened.load()
-        upright = ImageOps.exif_transpose(opened).convert("RGB")
-    # Re-encoding through a fresh image object drops EXIF, ICC and XMP.
-    clean = Image.frombytes("RGB", upright.size, upright.tobytes())
-    width, height = clean.size
-    long_side = max(width, height)
+    im = Image.open(io.BytesIO(image_bytes))
+    im = ImageOps.exif_transpose(im).convert("RGB")
+    w, h = im.size
+    long_side = max(w, h)
     if long_side > MAX_LONG_SIDE:
-        scale = MAX_LONG_SIDE / float(long_side)
-        clean = clean.resize(
-            (max(1, round(width * scale)), max(1, round(height * scale))),
-            Image.LANCZOS,
-        )
-    buffer = io.BytesIO()
-    clean.save(buffer, format="JPEG", quality=JPEG_QUALITY)
-    return buffer.getvalue()
+        s = MAX_LONG_SIDE / long_side
+        im = im.resize((max(1, round(w * s)), max(1, round(h * s))), Image.LANCZOS)
+    out = io.BytesIO()
+    im.save(out, format="JPEG", quality=90)  # exif not passed => metadata stripped
+    return out.getvalue()
 
 
-# --------------------------------------------------------------------------- #
-# Strict validation of what came back
-# --------------------------------------------------------------------------- #
-
-def _number(value, field: str, *, allow_negative: bool = False) -> float | None:
-    if value is None:
-        return None
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
-        raise VisionSchemaError(f"{field} must be a number or null")
-    number = float(value)
-    if number != number or number in (float("inf"), float("-inf")):
-        raise VisionSchemaError(f"{field} is not a finite number")
-    if number < 0 and not allow_negative:
-        raise VisionSchemaError(f"{field} cannot be negative")
-    return round(number, 2)
-
-
-def _string(value, field: str) -> str | None:
-    if value is None:
-        return None
-    if not isinstance(value, str):
-        raise VisionSchemaError(f"{field} must be a string or null")
-    return value.strip() or None
-
-
-def _object(value, field: str, keys: list[str]) -> dict:
-    if not isinstance(value, dict):
-        raise VisionSchemaError(f"{field} must be an object")
-    missing = [key for key in keys if key not in value]
-    if missing:
-        raise VisionSchemaError(f"{field} is missing {', '.join(missing)}")
-    extra = [key for key in value if key not in keys]
-    if extra:
-        raise VisionSchemaError(f"{field} has unexpected {', '.join(extra)}")
-    return value
-
-
-def _items(value) -> list[dict]:
-    if not isinstance(value, list):
-        raise VisionSchemaError("items must be a list")
-    cleaned = []
-    for index, raw in enumerate(value):
-        item = _object(raw, f"items[{index}]", list(_ITEM_PROPERTIES))
-        name = _string(item["name"], f"items[{index}].name")
-        if not name:
-            raise VisionSchemaError(f"items[{index}] has no name")
-        legibility = item["legibility"]
-        if legibility not in {"clear", "partial", "poor"}:
-            raise VisionSchemaError(f"items[{index}].legibility is invalid")
-        cleaned.append({
-            "name": name,
-            "quantity": _number(item["quantity"], "quantity"),
-            "unit_price": _number(item["unit_price"], "unit_price"),
-            "line_price": _number(item["line_price"], "line_price", allow_negative=True),
-            "tax_flag": _string(item["tax_flag"], "tax_flag"),
-            "detail": _string(item["detail"], "detail"),
-            "legibility": legibility,
-        })
-    return cleaned
-
-
-def _tax_breakdown(value) -> list[dict]:
-    if not isinstance(value, list):
-        raise VisionSchemaError("tax_breakdown must be a list")
-    cleaned = []
-    for index, raw in enumerate(value):
-        row = _object(raw, f"tax_breakdown[{index}]", list(_TAX_PROPERTIES))
-        cleaned.append({
-            "name": _string(row["name"], "name") or "",
-            "rate": _number(row["rate"], "rate"),
-            "taxable": _number(row["taxable"], "taxable"),
-            "tax": _number(row["tax"], "tax", allow_negative=True),
-        })
-    return cleaned
-
-
-def _date(value) -> str | None:
-    text = _string(value, "date")
-    if text is None:
-        return None
-    from datetime import date as _date_type
-
+# --------------------------------------------------------------------------
+# API call
+# --------------------------------------------------------------------------
+def _api_message(resp) -> str:
     try:
-        year, month, day = (int(part) for part in text.split("-"))
-        _date_type(year, month, day)
-    except (ValueError, TypeError):
-        raise VisionSchemaError("date must be YYYY-MM-DD or null") from None
+        msg = resp.json().get("error", {}).get("message", "")
+        return str(msg)[:200]
+    except Exception:
+        return ""
+
+
+def _extract_text(resp) -> str:
+    data = resp.json()
+    cands = data.get("candidates") or []
+    if not cands:
+        block = (data.get("promptFeedback") or {}).get("blockReason")
+        raise VisionError(f"no candidates returned{f' (blocked: {block})' if block else ''}")
+    parts = (cands[0].get("content") or {}).get("parts") or []
+    text = "".join(p.get("text", "") for p in parts if isinstance(p, dict))
+    if not text.strip():
+        raise VisionError(f"empty answer (finishReason={cands[0].get('finishReason')})")
     return text
 
 
-def validate_payload(payload) -> dict:
-    """Turn a model response into the exact shape the rest of the app expects.
+def _call_gemini(jpeg: bytes, api_key: str, model: str, timeout: float,
+                 post: Callable, sleep: Callable) -> str:
+    url = ENDPOINT.format(model=model)
+    headers = {"x-goog-api-key": api_key, "Content-Type": "application/json"}
+    body = {
+        "contents": [{"parts": [
+            {"inline_data": {"mime_type": "image/jpeg",
+                             "data": base64.b64encode(jpeg).decode("ascii")}},
+            {"text": PROMPT},
+        ]}],
+        "generationConfig": {"temperature": 0, "responseMimeType": "application/json"},
+    }
+    json_mode = True
+    last = "unknown error"
+    for attempt in range(4):
+        payload = body if json_mode else {k: v for k, v in body.items() if k != "generationConfig"}
+        try:
+            resp = post(url, headers=headers, json=payload, timeout=timeout)
+        except Exception as exc:  # timeouts, connection errors
+            last = f"network error: {type(exc).__name__}"
+            if attempt < 3:
+                sleep(1.5 * (attempt + 1))
+                continue
+            raise VisionError(last)
+        status = resp.status_code
+        if status == 200:
+            return _extract_text(resp)
+        last = f"HTTP {status} {_api_message(resp)}".strip()
+        if status == 400 and json_mode:      # retry once without JSON mode
+            json_mode = False
+            continue
+        if status in (429, 500, 502, 503, 504) and attempt < 3:
+            sleep(1.5 * (attempt + 1))
+            continue
+        raise VisionError(last)
+    raise VisionError(last)
 
-    Raises ``VisionSchemaError`` for anything that does not conform: a string
-    where a number belongs, an unknown top-level key, an impossible date. A
-    rejected response makes the caller fall back rather than guess.
-    """
-    if not isinstance(payload, dict):
-        raise VisionSchemaError("the response is not a JSON object")
-    expected = list(SCHEMA["properties"])
-    missing = [key for key in expected if key not in payload]
-    if missing:
-        raise VisionSchemaError("missing " + ", ".join(missing))
-    extra = [key for key in payload if key not in expected]
-    if extra:
-        raise VisionSchemaError("unexpected " + ", ".join(extra))
 
-    payment = _object(payload["payment"], "payment", ["method", "amount"])
-    cropped = _object(payload["receipt_cropped"], "receipt_cropped", ["top", "bottom"])
-    for key in ("top", "bottom"):
-        if not isinstance(cropped[key], bool):
-            raise VisionSchemaError(f"receipt_cropped.{key} must be true or false")
+# --------------------------------------------------------------------------
+# parsing + normalisation
+# --------------------------------------------------------------------------
+def _extract_json(text: str) -> Any:
+    t = re.sub(r"^\s*```(?:json)?\s*|\s*```\s*$", "", text.strip(), flags=re.I)
+    try:
+        return json.loads(t)
+    except Exception:
+        i, j = t.find("{"), t.rfind("}")
+        if i != -1 and j > i:
+            try:
+                return json.loads(t[i:j + 1])
+            except Exception:
+                pass
+    raise ReceiptParseError("answer was not valid JSON")
 
-    count = payload["item_count_printed"]
-    if count is not None:
-        if isinstance(count, bool) or not isinstance(count, int):
-            raise VisionSchemaError("item_count_printed must be an integer or null")
-        if count < 0:
-            raise VisionSchemaError("item_count_printed cannot be negative")
 
+_NON_NUM = re.compile(r"[^\d,.\-()]")
+
+
+def _num(v: Any, warnings: list, where: str) -> Optional[float]:
+    if v is None:
+        return None
+    if isinstance(v, bool):
+        warnings.append(f"{where}: boolean ignored")
+        return None
+    if isinstance(v, (int, float)):
+        f = float(v)
+        if f != f or f in (float("inf"), float("-inf")):
+            warnings.append(f"{where}: invalid number ignored")
+            return None
+        return f
+    if isinstance(v, str):
+        s = v.strip()
+        if not s:
+            return None
+        neg = "-" in s or (s.startswith("(") and s.endswith(")"))
+        core = _NON_NUM.sub("", s).replace("(", "").replace(")", "").replace("-", "")
+        core = core.replace(",", ".") if re.fullmatch(r"\d+,\d{1,2}", core) else core.replace(",", "")
+        if not re.fullmatch(r"\d+(?:\.\d+)?", core):
+            warnings.append(f"{where}: could not read number {v!r}")
+            return None
+        f = float(core)
+        return -f if neg else f
+    warnings.append(f"{where}: unexpected type ignored")
+    return None
+
+
+def _str(v: Any) -> Optional[str]:
+    if v is None:
+        return None
+    s = str(v).strip()
+    return s or None
+
+
+def _clean_date(v: Any, today: _dt.date, warnings: list) -> Optional[str]:
+    s = _str(v)
+    if s is None:
+        return None
+    if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", s):
+        warnings.append(f"date {s!r} is not YYYY-MM-DD; ignored")
+        return None
+    try:
+        d = _dt.date.fromisoformat(s)
+    except ValueError:
+        warnings.append(f"date {s!r} is not a real date; ignored")
+        return None
+    if d.year < 2000 or d > today:
+        warnings.append(f"date {s} is outside the plausible range; ignored")
+        return None
+    return s
+
+
+def normalize(raw: Any, today: Optional[_dt.date] = None) -> tuple[dict, list]:
+    """Validate and clean the model's JSON. Raises ReceiptParseError if unusable."""
+    today = today or _dt.date.today()
+    warnings: list = []
+    if not isinstance(raw, dict):
+        raise ReceiptParseError("top-level JSON is not an object")
+    if not isinstance(raw.get("items"), list):
+        raise ReceiptParseError("'items' is missing or not a list")
+
+    items = []
+    for n, it in enumerate(raw["items"]):
+        if not isinstance(it, dict):
+            warnings.append(f"items[{n}] ignored (not an object)")
+            continue
+        name = _str(it.get("name"))
+        line = _num(it.get("line_price"), warnings, f"items[{n}].line_price")
+        if name is None and line is None:
+            continue
+        leg = _str(it.get("legibility"))
+        leg = leg.lower() if leg else "partial"
+        if leg not in ("clear", "partial", "poor"):
+            leg = "partial"
+        flag = _str(it.get("tax_flag"))
+        items.append({
+            "name": name or "",
+            "quantity": _num(it.get("quantity"), warnings, f"items[{n}].quantity"),
+            "unit_price": _num(it.get("unit_price"), warnings, f"items[{n}].unit_price"),
+            "line_price": line,
+            "tax_flag": flag[:3] if flag else None,
+            "detail": _str(it.get("detail")),
+            "legibility": leg,
+            "is_discount": line is not None and line < 0,
+        })
+
+    pay_raw = raw.get("payment") if isinstance(raw.get("payment"), dict) else {}
+    tb = []
+    for n, row in enumerate(raw.get("tax_breakdown") or []):
+        if isinstance(row, dict):
+            tb.append({
+                "name": _str(row.get("name")),
+                "rate": _num(row.get("rate"), warnings, f"tax_breakdown[{n}].rate"),
+                "taxable": _num(row.get("taxable"), warnings, f"tax_breakdown[{n}].taxable"),
+                "tax": _num(row.get("tax"), warnings, f"tax_breakdown[{n}].tax"),
+            })
+    crop = raw.get("receipt_cropped") if isinstance(raw.get("receipt_cropped"), dict) else {}
+    cnt = _num(raw.get("item_count_printed"), warnings, "item_count_printed")
+    if cnt is not None and cnt != int(cnt):
+        warnings.append("item_count_printed is not a whole number; ignored")
+        cnt = None
+    cur = _str(raw.get("currency"))
+    cur = cur.upper() if cur and re.fullmatch(r"[A-Za-z]{3}", cur) else None
+
+    data = {
+        "store_name": _str(raw.get("store_name")),
+        "date": _clean_date(raw.get("date"), today, warnings),
+        "date_text": _str(raw.get("date_text")),
+        "currency": cur,
+        "items": items,
+        "subtotal": _num(raw.get("subtotal"), warnings, "subtotal"),
+        "discount_total": _num(raw.get("discount_total"), warnings, "discount_total"),
+        "tax_total": _num(raw.get("tax_total"), warnings, "tax_total"),
+        "receipt_total": _num(raw.get("receipt_total"), warnings, "receipt_total"),
+        "item_count_printed": int(cnt) if cnt is not None else None,
+        "payment": {"method": _str(pay_raw.get("method")),
+                    "amount": _num(pay_raw.get("amount"), warnings, "payment.amount")},
+        "tax_breakdown": tb,
+        "receipt_cropped": {"top": bool(crop.get("top")), "bottom": bool(crop.get("bottom"))},
+    }
+    return data, warnings
+
+
+# --------------------------------------------------------------------------
+# arithmetic verification
+# --------------------------------------------------------------------------
+def _c(x: Optional[float]) -> Optional[int]:
+    return None if x is None else int(round(x * 100))
+
+
+def _m(cents: int) -> str:
+    return f"{cents / 100:.2f}"
+
+
+def reconcile(d: dict) -> dict:
+    """Check the receipt against its own arithmetic. Returns {status, checks, ...}."""
+    checks: list = []
+
+    def add(name: str, status: str, detail: str) -> None:
+        checks.append({"name": name, "status": status, "detail": detail})
+
+    near = lambda a, b, t=TOL_CENTS: abs(a - b) <= t  # noqa: E731
+    prods = [i for i in d["items"] if not i["is_discount"]]
+    discs = [i for i in d["items"] if i["is_discount"]]
+    priced = bool(prods) and all(i["line_price"] is not None for i in prods)
+    psum = sum(_c(i["line_price"]) for i in prods) if priced else None
+    dsum = sum(_c(i["line_price"]) for i in discs)
+    sub, tax, tot = _c(d["subtotal"]), _c(d["tax_total"]), _c(d["receipt_total"])
+    disc = _c(d["discount_total"])
+    pay = _c(d["payment"]["amount"])
+
+    # 1. items add up to the printed subtotal
+    if psum is not None and sub is not None:
+        cands = {psum, psum + dsum}
+        if disc:
+            cands.add(psum - abs(disc))
+        if any(near(x, sub) for x in cands):
+            add("items_vs_subtotal", "pass", f"items {_m(psum)} = subtotal {_m(sub)}")
+        else:
+            add("items_vs_subtotal", "fail",
+                f"items add up to {_m(psum)} but the printed subtotal is {_m(sub)}")
+    else:
+        add("items_vs_subtotal", "na", "needs priced items and a printed subtotal")
+
+    # 2. subtotal (or item sum) + tax = total
+    base, src = None, ""
+    if sub is not None:
+        base, src = sub, "subtotal"
+    elif psum is not None:
+        base, src = psum + dsum, "items"
+    if base is not None and tot is not None:
+        bases = {base}
+        if disc:
+            bases.add(base - abs(disc))
+        expected = {b + (tax if tax is not None else 0) for b in bases}
+        if any(near(e, tot) for e in expected):
+            add("subtotal_tax_total", "pass",
+                f"{src} {_m(base)} + tax {_m(tax or 0)} = total {_m(tot)}")
+        else:
+            add("subtotal_tax_total", "fail",
+                f"{src} {_m(base)} + tax {_m(tax) if tax is not None else 'not read'} "
+                f"does not give the total {_m(tot)}")
+    else:
+        add("subtotal_tax_total", "na", "needs a total and a subtotal or priced items")
+
+    # 3. payment equals total
+    if pay is not None and tot is not None:
+        method = (d["payment"]["method"] or "").lower()
+        if near(pay, tot):
+            add("payment_vs_total", "pass", f"paid {_m(pay)} = total {_m(tot)}")
+        elif pay > tot and "cash" in method:
+            add("payment_vs_total", "pass", f"cash tendered {_m(pay)} covers total {_m(tot)}")
+        else:
+            add("payment_vs_total", "fail", f"paid {_m(pay)} but total is {_m(tot)}")
+    else:
+        add("payment_vs_total", "na", "needs a payment amount and a total")
+
+    # 4. printed item count
+    n = d["item_count_printed"]
+    if n is not None and prods:
+        counts = {len(prods), sum(int(round(i["quantity"] or 1)) for i in prods)}
+        if n in counts:
+            add("item_count", "pass", f"{n} items printed, {n} read")
+        else:
+            add("item_count", "fail", f"{n} items printed but {len(prods)} read")
+    else:
+        add("item_count", "na", "needs a printed item count and items")
+
+    # 5. tax breakdown adds up to tax total
+    tvals = [_c(r["tax"]) for r in d["tax_breakdown"] if r["tax"] is not None]
+    if tvals and tax is not None:
+        tol = max(TOL_CENTS, len(tvals))
+        if near(sum(tvals), tax, tol):
+            add("tax_breakdown", "pass", f"tax lines {_m(sum(tvals))} = tax {_m(tax)}")
+        else:
+            add("tax_breakdown", "fail", f"tax lines add up to {_m(sum(tvals))} but tax is {_m(tax)}")
+    else:
+        add("tax_breakdown", "na", "needs tax lines and a tax total")
+
+    fails = [c for c in checks if c["status"] == "fail"]
+    core_pass = any(c["status"] == "pass" and c["name"] in ("items_vs_subtotal", "subtotal_tax_total")
+                    for c in checks)
+    any_pass = any(c["status"] == "pass" for c in checks)
+    if fails:
+        status = "conflicting"
+    elif core_pass:
+        status = "verified"
+    elif any_pass:
+        status = "partial"
+    else:
+        status = "unverified"
+
+    warnings = []
+    crop = d["receipt_cropped"]
+    if crop["top"] or crop["bottom"]:
+        warnings.append("part of the receipt is cut off; fields outside the photo are left empty")
+    return {"status": status, "checks": checks, "warnings": warnings,
+            "complete": not (crop["top"] or crop["bottom"])}
+
+
+def corroborate(d: dict, ocr_texts: list) -> dict:
+    """Informational only: does each amount also appear in some Tesseract reading?
+    Never used to overrule the vision result."""
+    blob = "\n".join(t for t in ocr_texts if t)
+    def seen(x):
+        return None if x is None else (f"{x:.2f}" in blob.replace(",", "."))
     return {
-        "store_name": _string(payload["store_name"], "store_name"),
-        "date": _date(payload["date"]),
-        "date_text": _string(payload["date_text"], "date_text"),
-        "currency": _string(payload["currency"], "currency"),
-        "items": _items(payload["items"]),
-        "subtotal": _number(payload["subtotal"], "subtotal"),
-        "discount_total": _number(payload["discount_total"], "discount_total",
-                                  allow_negative=True),
-        "tax_total": _number(payload["tax_total"], "tax_total"),
-        "receipt_total": _number(payload["receipt_total"], "receipt_total"),
-        "item_count_printed": count,
-        "payment": {
-            "method": _string(payment["method"], "payment.method"),
-            "amount": _number(payment["amount"], "payment.amount"),
-        },
-        "tax_breakdown": _tax_breakdown(payload["tax_breakdown"]),
-        "receipt_cropped": {"top": cropped["top"], "bottom": cropped["bottom"]},
+        "subtotal": seen(d["subtotal"]), "tax_total": seen(d["tax_total"]),
+        "receipt_total": seen(d["receipt_total"]),
+        "items": [seen(i["line_price"]) for i in d["items"]],
     }
 
 
-# --------------------------------------------------------------------------- #
-# The readers
-# --------------------------------------------------------------------------- #
-
-class VisionReader:
-    """A source of receipt readings. ``read`` returns None when unavailable."""
-
-    name = "vision"
-
-    def read(self, image_bytes: bytes) -> dict | None:  # pragma: no cover - base
-        raise NotImplementedError
-
-    def enabled(self) -> bool:
-        return True
+# --------------------------------------------------------------------------
+# public entry points
+# --------------------------------------------------------------------------
+@dataclass
+class VisionResult:
+    status: str                      # verified | partial | unverified | conflicting | error
+    ok: bool                         # True only if status == "verified" and nothing is poor
+    needs_confirmation: bool
+    data: Optional[dict] = None
+    checks: list = field(default_factory=list)
+    warnings: list = field(default_factory=list)
+    error: Optional[str] = None
 
 
-class GeminiReader(VisionReader):
-    """Gemini's JSON-mode endpoint, asked for a strict response schema."""
+def _error(msg: str) -> VisionResult:
+    return VisionResult(status="error", ok=False, needs_confirmation=True, error=msg)
 
-    name = "gemini"
 
-    def __init__(
-        self,
-        model: str,
-        api_key: str,
-        timeout: float = DEFAULT_TIMEOUT,
-        session: requests.Session | None = None,
-        sleep: Callable[[float], None] = time.sleep,
-    ) -> None:
-        if not model or not api_key:
-            raise ValueError("a model and an API key are both required")
-        self.model = model
-        self.api_key = api_key
-        self.timeout = timeout
-        self.session = session or requests.Session()
-        self._sleep = sleep
-
-    def _body(self, jpeg: bytes) -> dict:
-        return {
-            "contents": [{
-                "role": "user",
-                "parts": [
-                    {"text": PROMPT},
-                    {"inline_data": {
-                        "mime_type": "image/jpeg",
-                        "data": base64.b64encode(jpeg).decode("ascii"),
-                    }},
-                ],
-            }],
-            "generationConfig": {
-                "temperature": 0,
-                "responseMimeType": "application/json",
-                "responseSchema": SCHEMA,
-            },
-        }
-
-    @staticmethod
-    def _text_from_response(payload: dict) -> str | None:
+def read_receipt(image_bytes: bytes, api_key: Optional[str], model: Optional[str], *,
+                 timeout: float = 30.0, post: Optional[Callable] = None,
+                 sleep: Callable = time.sleep) -> VisionResult:
+    """Read a receipt photo with the vision model. Never raises."""
+    if not api_key or not model:
+        return _error("vision reader not configured (missing key or model)")
+    try:
+        jpeg = prepare_image(image_bytes)
+    except Exception:
+        return _error("could not decode the image")
+    if post is None:
         try:
-            candidates = payload["candidates"]
-            parts = candidates[0]["content"]["parts"]
-        except (KeyError, IndexError, TypeError):
-            return None
-        texts = [part.get("text") for part in parts if isinstance(part, dict)]
-        joined = "".join(text for text in texts if text)
-        return joined or None
-
-    def read(self, image_bytes: bytes) -> dict | None:
-        """Read one image. Returns None on any failure; never raises.
-
-        One retry only, and only for a rate limit or a server fault: those can
-        pass. A schema violation will not, so it is not retried.
-        """
-        try:
-            jpeg = prepare_image(image_bytes)
+            import requests
+            post = requests.post
         except Exception:
-            return None
-        url = ENDPOINT.format(model=self.model)
-        timeout = min(float(self.timeout), DEFAULT_TIMEOUT)
-        for attempt in (0, 1):
-            try:
-                response = self.session.post(
-                    url,
-                    json=self._body(jpeg),
-                    headers={
-                        "x-goog-api-key": self.api_key,
-                        "content-type": "application/json",
-                    },
-                    timeout=timeout,
-                )
-            except requests.RequestException:
-                if attempt == 0:
-                    self._sleep(1.0)
-                    continue
-                return None
-            if response.status_code in {429, 500, 502, 503, 504} and attempt == 0:
-                self._sleep(2.0)
-                continue
-            if response.status_code != 200:
-                return None
-            try:
-                envelope = response.json()
-            except ValueError:
-                return None
-            text = self._text_from_response(envelope)
-            if not text:
-                return None
-            try:
-                return validate_payload(json.loads(text))
-            except (json.JSONDecodeError, VisionSchemaError):
-                return None
-        return None
+            return _error("the 'requests' package is not installed")
+    try:
+        text = _call_gemini(jpeg, api_key, model, timeout, post, sleep)
+        data, warnings = normalize(_extract_json(text))
+    except (VisionError, ReceiptParseError) as exc:
+        return _error(str(exc))
+    except Exception as exc:  # defensive: never break the app
+        return _error(f"unexpected {type(exc).__name__}")
+    rec = reconcile(data)
+    poor = any(i["legibility"] == "poor" for i in data["items"])
+    if poor:
+        rec["warnings"].append("some items were marked hard to read; check their names and prices")
+    ok = rec["status"] == "verified" and not poor and rec["complete"]
+    return VisionResult(status=rec["status"], ok=ok,
+                        needs_confirmation=not ok, data=data,
+                        checks=rec["checks"], warnings=warnings + rec["warnings"])
 
 
-def reader_from_secrets(secrets) -> VisionReader | None:
-    """Build the configured reader, or None when the owner has not enabled it.
+def to_app_fields(res: VisionResult) -> Optional[dict]:
+    """Map a reading onto the keys the app's own receipt dict uses.
 
-    The model name is configuration, never a constant in the code: which model
-    a deployment may call is the owner's decision.
+    ``purchase_date`` is a ``date`` (the app stores dates, not strings),
+    ``ocr_total_price`` is the item's printed line amount, and ``discount_total``
+    is kept positive because the app's check subtracts it from the subtotal.
+    Nothing is filled in: a value the model did not read stays ``None``.
     """
-    try:
-        model = str(secrets.get("GEMINI_MODEL") or "").strip()
-        api_key = str(secrets.get("GEMINI_API_KEY") or "").strip()
-    except Exception:
+    if res.data is None:
         return None
-    if not model or not api_key:
-        return None
-    try:
-        return GeminiReader(model=model, api_key=api_key)
-    except ValueError:
-        return None
-
-
-def reader_from_streamlit() -> VisionReader | None:
-    """``reader_from_secrets`` against the app's own secrets; safe without them."""
-    try:
-        import streamlit as st
-
-        return reader_from_secrets(st.secrets)
-    except Exception:
-        return None
-
-
-def is_configured() -> bool:
-    return reader_from_streamlit() is not None
+    d = res.data
+    purchase_date = None
+    if d["date"]:
+        try:
+            purchase_date = _dt.date.fromisoformat(d["date"])
+        except ValueError:  # normalize() already rejects this
+            purchase_date = None
+    discount = d["discount_total"]
+    return {
+        "store_name": d["store_name"],
+        "purchase_date": purchase_date,
+        "date_text": d["date_text"],
+        "currency": d["currency"],
+        "subtotal": d["subtotal"],
+        "tax_total": d["tax_total"],
+        "discount_total": abs(discount) if discount is not None else None,
+        "receipt_total": d["receipt_total"],
+        "payment_total": d["payment"]["amount"],
+        "items": [{
+            "ocr_product_name": i["name"],
+            "quantity": i["quantity"] if i["quantity"] is not None else 1.0,
+            "unit_price": i["unit_price"],
+            "ocr_total_price": i["line_price"],
+            "tax_flag": i["tax_flag"],
+            "detail": i["detail"],
+            "legibility": i["legibility"],
+            "needs_review": i["legibility"] == "poor" or i["line_price"] is None,
+            "source": "vision",
+        } for i in d["items"]],
+        "validation": {
+            "status": res.status,
+            "checks": res.checks,
+            "warnings": res.warnings,
+            "ok": res.ok,
+        },
+        "needs_confirmation": res.needs_confirmation,
+    }
