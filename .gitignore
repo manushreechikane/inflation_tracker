@@ -11,3 +11,6 @@ data/*.db
 logs/
 shots/
 .tools/
+
+# Eval run output (regenerate with tools/eval_receipts.py)
+artifacts/

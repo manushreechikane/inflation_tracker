@@ -1,0 +1,15 @@
+{
+  "store": "NILGIRIS FRESH",
+  "date": "2026-11-20",
+  "currency": "INR",
+  "items": [
+    {"name": "AASHIRVAAD ATTA 5 KG", "qty": 1, "price": 499.00},
+    {"name": "AMUL TONED MILK 500 ML", "qty": 1, "price": 34.00},
+    {"name": "TOOR DAL 1 KG", "qty": 1, "price": 178.00}
+  ],
+  "subtotal": 711.00,
+  "discount": null,
+  "tax": null,
+  "total": 711.00,
+  "item_count": 3
+}

@@ -1,0 +1,15 @@
+{
+  "store": "GREEN GROCER",
+  "date": "2026-11-22",
+  "currency": "INR",
+  "items": [
+    {"name": "SOURDOUGH LOAF", "qty": 1, "price": 4.50},
+    {"name": "FREE RANGE EGGS 6", "qty": 1, "price": 3.20},
+    {"name": "OAT MILK 1 L", "qty": 1, "price": 2.10}
+  ],
+  "subtotal": 9.80,
+  "discount": 1.07,
+  "tax": 0.48,
+  "total": 9.21,
+  "item_count": 3
+}

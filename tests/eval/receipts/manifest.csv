@@ -1,0 +1,5 @@
+id,country,layout,quality,crop,source
+whole_foods_01,US,us_supermarket,laminated photo; date band blurred; soft focus,none,checkrecipt.jpg
+layout_whole_foods,US,us_supermarket,rendered clean till layout,none,tests/receipt_fixtures.whole_foods
+layout_discount_summary,IN,india_discount_tax_summary,rendered clean till layout,none,tests/receipt_fixtures.discount_and_tax_summary
+layout_multi_column,IN,india_code_description_amount,rendered clean till layout,none,tests/receipt_fixtures.multi_column

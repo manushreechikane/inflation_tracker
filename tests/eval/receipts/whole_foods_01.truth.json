@@ -1,0 +1,16 @@
+{
+  "store": "WHOLE FOODS MARKET",
+  "date": null,
+  "currency": "USD",
+  "items": [
+    {"name": "GRMNY OG BABY CARROTS", "qty": 1, "price": 3.29},
+    {"name": "WFM JALAPENO HUMMUS", "qty": 1, "price": 2.59},
+    {"name": "SWEETFIRE BEETS", "qty": 1, "price": 4.99},
+    {"name": "YOGI DETOX TEA", "qty": 1, "price": 3.00}
+  ],
+  "subtotal": 13.87,
+  "discount": 0.0,
+  "tax": 0.29,
+  "total": 14.16,
+  "item_count": 4
+}
