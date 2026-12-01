@@ -30,6 +30,10 @@ from modules.receipt_processing.receipt_processor import (
     parse_receipt_images,
     parse_receipt_lines,
 )
+from modules.receipt_processing.vision_reader import (
+    is_configured as vision_configured,
+    reader_from_streamlit,
+)
 from modules.receipt_processing.sample_receipts import SAMPLE_NAMES, render_sample
 from ui import charts, coach, data, profile, theme
 
@@ -203,8 +207,9 @@ def page_overview() -> None:
 # --------------------------------------------------------------------------- #
 
 @st.cache_data(show_spinner="Reading the receipt…")
-def _parse_cached(files: tuple[tuple[str, bytes], ...]) -> dict:
-    return parse_receipt_images(list(files))
+def _parse_cached(files: tuple[tuple[str, bytes], ...], use_vision: bool = False) -> dict:
+    reader = reader_from_streamlit() if use_vision else None
+    return parse_receipt_images(list(files), vision_reader=reader)
 
 
 def _debug_enabled() -> bool:
@@ -331,8 +336,20 @@ def page_scan() -> None:
         st.error(f"{oversized[0]} is larger than {settings.MAX_UPLOAD_MB} MB.")
         return
 
+    use_vision = False
+    if vision_configured() and any(not name.lower().endswith(".pdf") for name, _ in payloads):
+        use_vision = st.checkbox(
+            "Read this receipt with AI — the image is sent to Google",
+            value=False,
+            key=f"scan_vision_{len(payloads)}_{len(payloads[0][1]) if payloads else 0}",
+        )
+        st.caption(
+            "Off by default. Nothing is sent unless you tick the box; the on-device "
+            "reader still runs and its reading is kept as a cross-check."
+        )
+
     try:
-        parsed = _parse_cached(tuple(payloads))
+        parsed = _parse_cached(tuple(payloads), use_vision)
     except Exception as exc:
         st.error(f"Could not read that receipt: {exc}")
         parsed = parse_receipt_lines([])
@@ -440,13 +457,17 @@ def page_scan() -> None:
         "Line price": float(item.get("ocr_total_price") or 0),
         "Pack": pack_label(item.get("package_size"), item.get("package_unit")),
         "Category": item.get("category") or "Other",
-        "Read": _reading_word(
-            item.get("ocr_name_confidence"), item.get("ocr_price_confidence")
+        "Read": (
+            "AI" if item.get("source") == "vision"
+            else _reading_word(
+                item.get("ocr_name_confidence"), item.get("ocr_price_confidence")
+            )
         ),
         "Check": "⚠" if item.get("needs_review") else "",
     } for item in items])
 
-    stored_total = parsed["receipt_total"] or parsed["items_total"]
+    stored_total = (parsed["receipt_total"] if parsed.get("receipt_total") is not None
+                    else (parsed.get("items_total") or None))
     with st.form("receipt_form", clear_on_submit=False):
         store_col, date_col, total_col = st.columns(3)
         store = store_col.text_input(
@@ -460,23 +481,33 @@ def page_scan() -> None:
             "Purchase date" + (" ⚠" if "date" in review else ""),
             value=parsed["purchase_date"],
         )
+        # A field the reader could not see is left blank, never 0.00: a zero is
+        # a reading of the paper, and an empty box is the truth.
         receipt_total = total_col.number_input(
             f"Receipt total ({theme.currency_symbol()})"
             + (" ⚠" if "total" in review else ""),
-            min_value=0.0, value=float(stored_total or 0), step=1.0,
+            min_value=0.0,
+            value=None if stored_total is None else float(stored_total),
+            step=1.0, placeholder="not on the photo",
         )
         subtotal_col, tax_col, discount_col = st.columns(3)
         subtotal_col.number_input(
             "Subtotal" + (" ⚠" if "subtotal" in review else ""),
-            min_value=0.0, value=float(parsed.get("subtotal") or 0.0), step=1.0,
+            min_value=0.0,
+            value=None if parsed.get("subtotal") is None else float(parsed["subtotal"]),
+            step=1.0, placeholder="not on the photo",
             help="Used only to check the lines; the total is what gets saved.",
         )
         tax_col.number_input(
-            "Tax", min_value=0.0, value=float(parsed.get("tax_total") or 0.0), step=1.0,
+            "Tax", min_value=0.0,
+            value=None if parsed.get("tax_total") is None else float(parsed["tax_total"]),
+            step=1.0, placeholder="not on the photo",
         )
         discount_col.number_input(
             "Discount", min_value=0.0,
-            value=float(parsed.get("discount_total") or 0.0), step=1.0,
+            value=(None if parsed.get("discount_total") is None
+                   else float(parsed["discount_total"])),
+            step=1.0, placeholder="not on the photo",
         )
 
         unread_money = [
@@ -492,8 +523,8 @@ def page_scan() -> None:
             st.caption(
                 "The reader found no " + ", ".join(unread_money) + " on this photo. "
                 "That is a limit of the reader, not proof the line is missing: it may be "
-                "printed and simply not read. Those boxes show 0 so the form works — "
-                "leave them if the receipt has no such line, or type the printed figure."
+                "printed and simply not read. Those boxes are left blank rather than "
+                "filled with 0 — leave them, or type the printed figure."
             )
         if parsed["purchase_date"] is None:
             st.caption(
@@ -586,10 +617,14 @@ def page_scan() -> None:
             st.error("Add at least one product with a price above zero.")
         else:
             try:
+                saved_total = (
+                    float(receipt_total) if receipt_total is not None
+                    else round(sum(i["total_price"] for i in cleaned), 2)
+                )
                 data.save_receipt(
                     store_name=store.strip(),
                     purchase_date=purchase_date,
-                    receipt_total=float(receipt_total) or sum(i["total_price"] for i in cleaned),
+                    receipt_total=saved_total,
                     items=cleaned,
                     raw_text=parsed["raw_text"],
                     file_name=payloads[0][0],

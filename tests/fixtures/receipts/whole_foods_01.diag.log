@@ -1,0 +1,884 @@
+
+==============================================================================
+STAGE 0  the file
+==============================================================================
+path      /workspace/chats/d7afdc6101257a601b200679/tests/fixtures/receipts/whole_foods_01.jpg
+bytes     25994
+sha256    afc9ad27ad3c85a8f150db2e8242d1c65b4e419fc13763039b1669ebc2f3958a
+size      400x1026 RGB WEBP
+exif ori  1
+
+==============================================================================
+STAGE 1  upload decode  (imaging.open_image)
+==============================================================================
+decoded   400x1026 RGB
+notes     []
+
+==============================================================================
+STAGE 2  preprocess  (imaging.prepare)
+==============================================================================
+prepared  624x1600
+scale     1.56x wide, 1.56x tall
+boundary  {'found': False}
+crop      {'top': False, 'bottom': False, 'left': False, 'right': False, 'known': False}
+variants  ['adaptive', 'otsu', 'grey']
+notes
+  - receipt edges not separated from the background
+  - upscaled 1.6× so the print is large enough to read
+  - left the -0.8° tilt in place: straightening it made the print less level
+  - flattened shadows and uneven light
+saved     /tmp/receipt-diag/variant-adaptive.png  624x1600
+saved     /tmp/receipt-diag/variant-otsu.png  624x1600
+saved     /tmp/receipt-diag/variant-grey.png  624x1600
+
+==============================================================================
+STAGE 3  Tesseract raw output  (the config the pipeline uses)
+==============================================================================
+tesseract 5.5.4
+cmd       /workspace/chats/d7afdc6101257a601b200679/.tools/ocr/bin/tesseract
+
+--- variant 'adaptive'  config='--psm 6'
+image_to_string returned 630 characters, 40 lines
+---8<--- raw text ---8<---
+a
+FOODS’
+\ FOODS
+; America Nealthlat Groonry Stove®
+i woes @
+\ eaare a &
+wr
+owe. ea
+wom
+Food/Devar ’
+Dn 06 CASY CARROTS 3.0F
+WH JALAPENO HUMHUS $2.59 F
+LVBIS SWEETFIRE BEETS $4.59 F
+YOGL DETOX TEA
+108 for $8.00 $3.00 T
+Subtotal: $13.0?
+Total Savlngst $0.00
+Hat Sales: 3337
+TayFea $0.29
+. Totals $14.16 i
+' Sold Iteas: / 4
+Pald:
+VISA Mas
+aveccocooees TAK/Pad QUMAMTY sseesece totes
+Nace Rate sTaxed Aat. Tax dat.
+KING, COUNT 3.10%- ¢° 13,00 9.09
+MASHLAGTOR, 6:50." pe 0.20
+7 ¢_ tangas Tota) $0.28
+Purchass $1416 |
+—_ o—~~neetZhew
+rd vA ee eV
+mo TT
+eee tm
+/ TT @ C2 awe :
+ei 8
+: ‘«@
+Thanks for tre at 4 ‘.
+ORS, We Eloy Marka
+q |
+oe
+
+---8<--- end raw text ---8<---
+image_to_data: 129 words
+text                    conf   left    top     w     h
+a                          0     22     83    40    19
+FOODS’                    75    232    239   208    53
+\                         54     48    302     3    23
+FOODS                     91    222    235   210    93
+;                         33     47    350     3    23
+America                    0    160    326    80    40
+Nealthlat                 12    262    326    95    40
+Groonry                   30    366    326    64    40
+Stove®                    72    439    326    54    40
+i                         93     48    381     3    22
+woes                      39    265    375    76    16
+@                         19    355    369    26    22
+\                         92     49    406     6    27
+eaare                      0    220    400    79    13
+a                         74    356    405    15     9
+&                         48    385    397    36    19
+wr                        52    288    425    36    11
+owe.                      30    232    445   101    18
+ea                        17    358    438    50    16
+wom                       51    271    466   111    16
+Food/Devar                57    120    529    98    32
+’                          0    278    517     7     8
+Dn                        44    120    556    49    19
+06                        62    179    554    20    19
+CASY                       0    209    534    40    38
+CARROTS                   66    258    549    69    21
+3.0F                      28    444    546    69    22
+WH                         0    120    578    30    18
+JALAPENO                   0    160    574    79    21
+HUMHUS                    72    248    572    60    20
+$2.59                     85    445    569    48    20
+F                         85    504    567     8    20
+LVBIS                     27    121    599    49    19
+SWEETFIRE                 40    180    594    88    22
+BEETS                     96    278    593    50    21
+$4.59                     59    445    591    48    20
+F                         92    504    590     9    20
+YOGL                      65    121    620    38    21
+DETOX                     50    170    618    50    20
+TEA                       94    229    616    30    20
+108                        2    109    641    81    32
+for                       71    201    639    29    21
+$8.00                     62    240    638    49    21
+$3.00                     35    444    632    69    23
+T                         67    504    623    12    41
+Subtotal:                 46    220    676    87    34
+$13.0?                    86    436    676    58    22
+Total                     92    222    703    46    20
+Savlngst                  66    280    702    78    22
+$0.00                     92    446    699    49    20
+Hat                       52    222    725    28    20
+Sales:                    49    260    724    57    20
+3337                      46    436    720   117    22
+TayFea                    16    222    747    68    21
+$0.29                     84    446    740    48    22
+.                         19     99    797     5     5
+Totals                    91    223    767    56    22
+$14.16                    73    437    761    57    32
+i                         85    551    764     4    27
+'                         79    146    819     2     6
+Sold                      90    223    811    39    21
+Iteas:                    17    273    811    56    20
+/                         86    411    794    30    44
+4                         96    485    805     9    18
+Pald:                     71    224    854    46    21
+VISA                      59    224    863    39    48
+Mas                       25    346    864   150    50
+aveccocooees               0    132    927   114     8
+TAK/Pad                    0    258    913    70    26
+QUMAMTY                   27    334    916    68    22
+sseesece                   0    413    922    76     7
+totes                      0    493    920    48     8
+Nace                       0    128    938    39    33
+Rate                      54    244    940    39    20
+sTaxed                    54    302    939    59    20
+Aat.                      27    371    933    38    35
+Tax                       95    418    937    30    20
+dat.                      20    457    937    40    18
+KING,                     34    128    964    40    20
+COUNT                     61    190    953    46    38
+3.10%-                    61    247    957    65    30
+¢°                         0    326    963    17    13
+13,00                     50    371    959    39    21
+9.09                      58    459    958    40    20
+MASHLAGTOR,                0    117    976   110    36
+6:50."                     0    246    982    38    20
+pe                        69    355    961    58    63
+0.20                      83    459    980    41    20
+7                         28    177   1013     9    25
+¢_                        70    198    992    23    52
+tangas                     0    228    996    66    44
+Tota)                     72    303   1001    47    23
+$0.28                     68    430   1002    50    21
+Purchass                  34    141   1068    78    23
+$1416                     14    247   1068    96    22
+|                         37    373   1081     9     9
+—_                        17    148   1114    32    10
+o—~~neetZhew               0    191   1091   168    41
+rd                        51    149   1135    29    14
+vA                        46    215   1137    51    33
+ee                        51    300   1141    68    11
+eV                        39    388   1137    42    15
+mo                        25    146   1161    55    29
+TT                        31    299   1161   148    36
+eee                        0    147   1198   114    21
+tm                        36    296   1188   155    31
+/                         11    155   1250     3     8
+TT                        24    197   1242    45    18
+@                         41    257   1242    28    18
+C2                        86    304   1238    43    23
+awe                       47    362   1246    78    20
+:                         50    567   1240     3    23
+ei                        28    222   1305   112    33
+8                         56    372   1309    36    21
+:                         16    240   1354     2     3
+‘«@                        3    399   1334    73    19
+Thanks                    32    150   1471    60    20
+for                       93    220   1470    27    21
+tre                       20    308   1467    28    23
+at                        77    345   1471    18    18
+4                         29    445   1467     5     7
+‘.                        49    537   1456    15    24
+ORS,                       0    252   1468   230    47
+We                        32    376   1462    43    57
+Eloy                       0    438   1462    43    57
+Marka                     34    491   1479    61    23
+q                         70    289   1524    17    30
+|                         41    439   1527   140    44
+oe                        21    117   1567   456    18
+
+--- variant 'otsu'  config='--psm 6'
+image_to_string returned 428 characters, 33 lines
+---8<--- raw text ---8<---
+Amorica’e Hoalthiont Gresary Steet" i
+am ©
+~- _o
+o e
+=o &
+Food/Ga
+GRANY on ABY CARROTS $3.3 F
+WEA JA HUMS $2.59 F
+py vteRe BEETS $4.99 F
+102 for 8.0 $3.00 T
+total: $13.07
+Tota Savings: $0.00
+we ea sat
+Total: sais
+Sold Ttesa: 4
+Paid:
+vie $14.16
+wroncscoeses FBR Soy etaevenwenee
+ie awe Omen” Bi
+SitnGTO Cs “00 9.20
+Langan Total: 90.29
+Purchase $14.16
+tien amamneme ed
+, -
+a
++ = -
+we @rewe
+,
+é
+Thanks for 1a Hin;
+SERS Som ee
+¢
+en
+
+---8<--- end raw text ---8<---
+image_to_data: 90 words
+text                    conf   left    top     w     h
+Amorica’e                 26    161    326    93    41
+Hoalthiont                24    266    326    90    41
+Gresary                    3    365    326    66    41
+Steet"                    19    440    326    53    41
+i                         92    553    340     1     7
+am                        55    272    376    68    16
+©                         87    358    371    23    20
+~-                        44    219    388    25    40
+_o                        17    361    398    51    15
+o                         34    239    447    24    14
+e                         11    358    441    17    13
+=o                        56    272    465    59    16
+&                         54    360    465    19    12
+Food/Ga                    0    120    532    70    24
+GRANY                     15    116    550    57    34
+on                        19    175    532    34    52
+ABY                       65    219    552     1     3
+CARROTS                   90    258    549    69    21
+$3.3                      50    444    547    49    22
+F                         73    504    546     8    19
+WEA                       46    120    577    30    20
+JA                        52    160    576    20    20
+HUMS                       0    244    567    68    35
+$2.59                     55    445    569    48    21
+F                         90    504    568     7    19
+py                        15    121    598    78    43
+vteRe                      0    210    590    58    50
+BEETS                     84    278    588    50    35
+$4.99                     90    445    589    48    22
+F                         90    504    590     8    19
+102                       45    143    641    47    20
+for                       64    196    614    34    54
+8.0                       27    239    637    50    24
+$3.00                     83    444    634    50    23
+T                         85    504    632     8    20
+total:                    37    221    680    86    44
+$13.07                    68    436    673    58    33
+Tota                      90    222    700    38    33
+Savings:                  85    278    698    78    49
+$0.00                     93    445    699    50    20
+we                        38    218    721    24    52
+ea                        36    256    725    61    44
+sat                       48    436    719    58    42
+Total:                    89    223    756    55    43
+sais                      57    437    742    57    44
+Sold                      91    223    811    39    21
+Ttesa:                    15    272    811    56    19
+4                         73    485    805     9    18
+Paid:                     66    224    855    46    20
+vie                       49    224    854    40    44
+$14.16                    77    437    870    59    23
+wroncscoeses               0    134    927   112     7
+FBR                       22    258    919    37    21
+Soy                       46    325    880    79    83
+etaevenwenee               0    413    921   126     7
+ie                         5    128    944    40    40
+awe                       43    228    939    57    42
+Omen”                     23    297    918   151    63
+Bi                        18    458    937    41    41
+SitnGTO                    0    129    958   103    58
+Cs                        24    236    939    66    93
+“00                        0    364    972    49    29
+9.20                      67    459    969    41    31
+Langan                     0    156    996   138    44
+Total:                    50    304   1001    58    23
+90.29                     32    430   1002    50    21
+Purchase                  53    141   1068    78    23
+$14.16                    37    247   1068    96    22
+tien                       4    191   1105    68    31
+amamneme                   0    260   1105    66    31
+ed                        46    338   1105    21    31
+,                         19    162   1163     6     8
+-                         70    417   1162    28    13
+a                         84    262   1181    14    12
++                         39    149   1200    16    11
+=                         50    189   1205    65    11
+-                         72    323   1200    29    16
+we                        90    199   1242    82    19
+@rewe                     27    304   1238   133    28
+,                          0    458   1339     8    11
+é                         68    300   1410    18    21
+Thanks                    74    150   1471    60    20
+for                       96    219   1470    28    21
+1a                        40    308   1468    47    23
+Hin;                      27    401   1472     2     2
+SERS                       0    252   1469   230    47
+Som                       37    434   1447    43    83
+ee                        53    491   1479    60    22
+¢                         18    298   1525     6    12
+en                        31    122   1568   434    14
+
+--- variant 'grey'  config='--psm 6'
+image_to_string returned 420 characters, 32 lines
+---8<--- raw text ---8<---
+Arwarica's Noalthiant Greoary Stare” |
+——- O
+~ _o
+e e
+et *&
+Food/Be
+GRANY on ABY CARROTS $3.29 F
+WEN Al HUMMUS $2.59 F
+nay oe BEETS $4.99 F
+102 Tor $6.00 $3.00 T
+aaratel 913.87
+Tota paelinet $0.00
+ie 3B
+Total: sais
+Sold Items; 4
+Paid:
+veh $14.16
+nenmneeeeess TAR/| Soy so oe
+ce ee
+Nita Uy 3100 __ 0,20
+~_¢ Taxifee Totaly $0.28
+Purchase $= 14,16
+me li
+p -
+>
+Sew —
+= 62 ae
+,
+Thanks fon 1NQ.at. Who)
+Sesh ae om ane
+,
+—————
+
+---8<--- end raw text ---8<---
+image_to_data: 90 words
+text                    conf   left    top     w     h
+Arwarica's                 2    161    326    93    41
+Noalthiant                24    266    326    93    41
+Greoary                   44    368    326    63    41
+Stare”                    41    440    326    53    41
+|                         62    553    340     1     7
+——-                       16    272    376    68    16
+O                          0    358    371    23    20
+~                         54    223    403    21     8
+_o                        23    361    398    51    15
+e                          0    239    447    24    14
+e                          0    358    441    17    13
+et                         0    272    465    59    16
+*&                         0    360    465    19    12
+Food/Be                   41    120    532    70    24
+GRANY                     21    116    550    57    34
+on                         9    175    532    34    52
+ABY                       29    219    552     1     3
+CARROTS                   96    258    549    69    21
+$3.29                     81    444    547    49    22
+F                         85    504    546     8    19
+WEN                       61    120    577    30    20
+Al                        53    160    576    20    20
+HUMMUS                    34    244    567    68    35
+$2.59                     40    445    569    48    21
+F                         89    504    568     7    19
+nay                        0    117    593    82    52
+oe                        26    210    594    58    42
+BEETS                     93    278    588    50    35
+$4.99                     75    445    589    48    22
+F                         84    504    590     8    19
+102                       63    143    641    47    20
+Tor                       20    196    614    34    54
+$6.00                     22    235    633    54    34
+$3.00                     91    444    634    50    23
+T                         84    504    632     8    20
+aaratel                    0    217    676    90    52
+913.87                    69    436    673    58    33
+Tota                      96    222    700    38    33
+paelinet                   0    274    698    82    49
+$0.00                     76    445    699    50    20
+ie                        19    222    725    95    44
+3B                        27    436    719    58    42
+Total:                    75    223    756    55    43
+sais                      50    437    742    57    44
+Sold                      96    223    811    39    21
+Items;                    29    272    811    56    19
+4                         95    485    805     9    18
+Paid:                     75    224    855    46    20
+veh                       51    224    854    40    44
+$14.16                    63    437    870    59    23
+nenmneeeeess               0    134    927   112     7
+TAR/|                     67    258    919    37    21
+Soy                       52    325    880    79    83
+so                        47    413    923    36     5
+oe                        26    474    921    65     7
+ce                        21    128    944    40    40
+ee                        18    297    918   202    63
+Nita                       0    129    962    98    43
+Uy                        20    236    939    66    93
+3100                      24    364    972    49    29
+__                        51    430    965    21    47
+0,20                      53    459    969    41    31
+~_¢                       18    156   1037     5     3
+Taxifee                    0    274   1008    20    16
+Totaly                    54    304   1001    58    23
+$0.28                     47    430   1002    50    21
+Purchase                  47    141   1068    78    23
+$=                        18    247   1068    10    21
+14,16                     62    295   1069    48    21
+me                        35    191   1105    99    31
+li                        39    304   1105    55    31
+p                         19    162   1163     6     8
+-                         28    417   1162    28    13
+>                         64    262   1181    14    12
+Sew                       22    149   1200   105    16
+—                          0    323   1200    29    16
+=                         55    199   1242    42    19
+62                        48    305   1234    42    38
+ae                        63    372   1234    67    38
+,                          0    458   1339     8    11
+Thanks                    85    150   1471    60    20
+fon                       85    219   1470    28    21
+1NQ.at.                    0    308   1468    47    23
+Who)                      55    401   1472     2     2
+Sesh                      33    252   1469   230    47
+ae                        38    386   1447    35    83
+om                        32    441   1447    36    83
+ane                       63    491   1479    60    22
+,                          0    298   1525     6    12
+—————                      0    122   1568   434    14
+
+==============================================================================
+STAGE 3b  which expected strings survived into each raw text
+==============================================================================
+expected string       Adaptive psm6   Otsu psm6   Grey psm6 ref4x3 psm4 ref6x3 psm6
+store WHOLE                       -           -           -         yes         yes
+store MARKET                      -           -           -         yes         yes
+name CARROTS                    yes         yes         yes         yes         yes
+name HUMMUS                       -           -         yes         yes         yes
+name BEETS                      yes         yes         yes         yes         yes
+name TEA                        yes           -           -         yes         yes
+price 3.29                        -           -         yes         yes         yes
+price 2.59                      yes         yes         yes         yes         yes
+price 4.99                        -         yes         yes         yes         yes
+price 3.00                      yes         yes         yes         yes         yes
+subtotal 13.87                    -           -         yes         yes         yes
+tax_total 0.29                  yes         yes           -         yes         yes
+receipt_total 14.16             yes         yes         yes           -           -
+count Sold                      yes         yes         yes         yes         yes
+count Items                       -           -         yes         yes         yes
+found                             8           8          11          14          14  of 15
+
+==============================================================================
+STAGE 4  line rebuild  (_read_lines: word boxes clustered by centre)
+==============================================================================
+
+--- variant 'adaptive': 43 lines
+  0  conf= None  top=    83  |a
+  1  conf= 91.0  top=   235  |FOODS
+  2  conf= 75.0  top=   239  |FOODS’
+  3  conf= 54.0  top=   302  |\
+  4  conf= 38.0  top=   326  |America Nealthlat Groonry Stove®
+  5  conf= 33.0  top=   350  |;
+  6  conf= 50.3  top=   369  |i woes @
+  7  conf= 71.3  top=   397  |\ eaare a &
+  8  conf= 52.0  top=   425  |wr
+  9  conf= 23.5  top=   438  |owe. ea
+ 10  conf= 51.0  top=   466  |wom
+ 11  conf= None  top=   517  |’
+ 12  conf= 51.4  top=   529  |Food/Devar Dn 06 CASY CARROTS 3.0F
+ 13  conf= 80.7  top=   567  |WH JALAPENO HUMHUS $2.59 F
+ 14  conf= 62.8  top=   590  |LVBIS SWEETFIRE BEETS $4.59 F
+ 15  conf= 69.7  top=   616  |YOGL DETOX TEA
+ 16  conf= 47.4  top=   623  |108 for $8.00 $3.00 T
+ 17  conf= 66.0  top=   676  |Subtotal: $13.0?
+ 18  conf= 83.3  top=   699  |Total Savlngst $0.00
+ 19  conf= 49.0  top=   720  |Hat Sales: 3337
+ 20  conf= 50.0  top=   740  |TayFea $0.29
+ 21  conf= 83.0  top=   761  |Totals $14.16 i
+ 22  conf= 73.6  top=   794  |' Sold Iteas: / 4
+ 23  conf= 19.0  top=   797  |.
+ 24  conf= 71.0  top=   854  |Pald:
+ 25  conf= 42.0  top=   863  |VISA Mas
+ 26  conf= 27.0  top=   913  |aveccocooees TAK/Pad QUMAMTY sseesece totes
+ 27  conf= 50.0  top=   933  |Nace Rate sTaxed Aat. Tax dat.
+ 28  conf= 52.8  top=   953  |KING, COUNT 3.10%- ¢° 13,00 9.09
+ 29  conf= 76.0  top=   961  |MASHLAGTOR, 6:50." pe 0.20
+ 30  conf= 59.5  top=   992  |7 ¢_ tangas Tota) $0.28
+ 31  conf= 28.3  top=  1068  |Purchass $1416 |
+ 32  conf= 17.0  top=  1091  |—_ o—~~neetZhew
+ 33  conf= 46.8  top=  1135  |rd vA ee eV
+ 34  conf= 28.0  top=  1161  |mo TT
+ 35  conf= 36.0  top=  1188  |eee tm
+ 36  conf= 43.2  top=  1238  |/ TT @ C2 awe :
+ 37  conf= 42.0  top=  1305  |ei 8
+ 38  conf=  9.5  top=  1334  |: ‘«@
+ 39  conf= 50.0  top=  1456  |Thanks for tre at 4 ‘.
+ 40  conf= 33.0  top=  1462  |ORS, We Eloy Marka
+ 41  conf= 55.5  top=  1524  |q |
+ 42  conf= 21.0  top=  1567  |oe
+
+--- variant 'otsu': 31 lines
+  0  conf= 32.8  top=   326  |Amorica’e Hoalthiont Gresary Steet" i
+  1  conf= 71.0  top=   371  |am ©
+  2  conf= 30.5  top=   388  |~- _o
+  3  conf= 22.5  top=   441  |o e
+  4  conf= 55.0  top=   465  |=o &
+  5  conf= 52.0  top=   532  |GRANY Food/Ga on ABY CARROTS $3.3 F
+  6  conf= 60.8  top=   567  |WEA JA HUMS $2.59 F
+  7  conf= 88.0  top=   588  |vteRe BEETS $4.99 F
+  8  conf= 15.0  top=   598  |py
+  9  conf= 60.8  top=   614  |102 for 8.0 $3.00 T
+ 10  conf= 66.0  top=   673  |total: $13.07 $0.00
+ 11  conf= 87.5  top=   698  |Tota Savings:
+ 12  conf= 40.7  top=   719  |we ea sat
+ 13  conf= 73.0  top=   742  |Total: sais
+ 14  conf= 59.7  top=   805  |Sold Ttesa: 4
+ 15  conf= 64.0  top=   854  |Paid: vie $14.16
+ 16  conf= 34.0  top=   880  |wroncscoeses FBR Soy etaevenwenee
+ 17  conf= 22.2  top=   918  |ie awe Omen” Bi
+ 18  conf= 45.5  top=   939  |SitnGTO Cs “00 9.20
+ 19  conf= 41.0  top=   996  |Langan Total: 90.29
+ 20  conf= 45.0  top=  1068  |Purchase $14.16
+ 21  conf= 25.0  top=  1105  |tien amamneme ed
+ 22  conf= 44.5  top=  1162  |, -
+ 23  conf= 84.0  top=  1181  |a
+ 24  conf= 53.7  top=  1200  |+ = -
+ 25  conf= 58.5  top=  1238  |we @rewe
+ 26  conf= None  top=  1339  |,
+ 27  conf= 68.0  top=  1410  |é
+ 28  conf= 54.5  top=  1447  |Thanks for SERS 1a Hin; Som ee
+ 29  conf= 18.0  top=  1525  |¢
+ 30  conf= 31.0  top=  1568  |en
+
+--- variant 'grey': 33 lines
+  0  conf= 34.6  top=   326  |Arwarica's Noalthiant Greoary Stare” |
+  1  conf= 16.0  top=   371  |——- O
+  2  conf= 38.5  top=   398  |~ _o
+  3  conf= None  top=   441  |e e
+  4  conf= None  top=   465  |et *&
+  5  conf= 51.7  top=   532  |GRANY Food/Be on ABY CARROTS $3.29 F
+  6  conf= 55.4  top=   567  |WEN Al HUMMUS $2.59 F
+  7  conf= 84.0  top=   588  |BEETS $4.99 F
+  8  conf= 26.0  top=   593  |nay oe
+  9  conf= 56.0  top=   614  |102 Tor $6.00 $3.00 T
+ 10  conf= 69.0  top=   673  |aaratel 913.87
+ 11  conf= 86.0  top=   698  |Tota paelinet $0.00
+ 12  conf= 23.0  top=   719  |ie 3B
+ 13  conf= 50.0  top=   742  |sais
+ 14  conf= 75.0  top=   756  |Total:
+ 15  conf= 73.3  top=   805  |Sold Items; 4
+ 16  conf= 63.0  top=   854  |Paid: veh $14.16
+ 17  conf= 48.0  top=   880  |nenmneeeeess TAR/| Soy so oe
+ 18  conf= 18.0  top=   918  |ee
+ 19  conf= 37.0  top=   939  |Nita Uy 3100 __ 0,20
+ 20  conf= 21.0  top=   944  |ce
+ 21  conf= 50.5  top=  1001  |Taxifee Totaly $0.28
+ 22  conf= 18.0  top=  1037  |~_¢
+ 23  conf= 42.3  top=  1068  |Purchase $= 14,16
+ 24  conf= 37.0  top=  1105  |me li
+ 25  conf= 23.5  top=  1162  |p -
+ 26  conf= 64.0  top=  1181  |>
+ 27  conf= 22.0  top=  1200  |Sew —
+ 28  conf= 55.3  top=  1234  |= 62 ae
+ 29  conf= None  top=  1339  |,
+ 30  conf= 55.9  top=  1447  |Thanks fon Sesh 1NQ.at. ae Who) om ane
+ 31  conf= None  top=  1525  |,
+ 32  conf= None  top=  1568  |—————
+
+==============================================================================
+STAGE 5  the reading the app keeps  (ocr_document_from_bytes)
+==============================================================================
+chosen reading: 43 lines
+meta: {
+  "notes": [
+    "receipt edges not separated from the background",
+    "upscaled 1.6\u00d7 so the print is large enough to read",
+    "left the -0.8\u00b0 tilt in place: straightening it made the print less level",
+    "flattened shadows and uneven light"
+  ],
+  "boundary": {
+    "found": false
+  },
+  "crop": {
+    "top": false,
+    "bottom": false,
+    "left": false,
+    "right": false,
+    "known": false
+  },
+  "size": [
+    624,
+    1600
+  ]
+}
+---8<--- lines the parser is given ---8<---
+a
+FOODS
+FOODS’
+\
+America Nealthlat Groonry Stove®
+;
+i woes @
+\ eaare a &
+wr
+owe. ea
+wom
+’
+Food/Devar Dn 06 CASY CARROTS 3.0F
+WH JALAPENO HUMHUS $2.59 F
+LVBIS SWEETFIRE BEETS $4.59 F
+YOGL DETOX TEA
+108 for $8.00 $3.00 T
+Subtotal: $13.0?
+Total Savlngst $0.00
+Hat Sales: 3337
+TayFea $0.29
+Totals $14.16 i
+' Sold Iteas: / 4
+.
+Pald:
+VISA Mas
+aveccocooees TAK/Pad QUMAMTY sseesece totes
+Nace Rate sTaxed Aat. Tax dat.
+KING, COUNT 3.10%- ¢° 13,00 9.09
+MASHLAGTOR, 6:50." pe 0.20
+7 ¢_ tangas Tota) $0.28
+Purchass $1416 |
+—_ o—~~neetZhew
+rd vA ee eV
+mo TT
+eee tm
+/ TT @ C2 awe :
+ei 8
+: ‘«@
+Thanks for tre at 4 ‘.
+ORS, We Eloy Marka
+q |
+oe
+---8<--- end ---8<---
+
+==============================================================================
+STAGE 6  parser  (parse_receipt_images: roles, items, money, validation)
+==============================================================================
+line roles
+  text         |a
+  text         |FOODS
+  text         |FOODS’
+  text         |\
+  text         |America Nealthlat Groonry Stove®
+  text         |;
+  text         |i woes @
+  text         |\ eaare a &
+  text         |wr
+  text         |owe. ea
+  text         |wom
+  text         |’
+  item         |Food/Devar Dn 06 CASY CARROTS 3.0F
+  item         |WH JALAPENO HUMHUS $2.59 F
+  item         |LVBIS SWEETFIRE BEETS $4.59 F
+  text         |YOGL DETOX TEA
+  tax_summary  |108 for $8.00 $3.00 T
+  subtotal     |Subtotal: $13.0?
+  total        |Total Savlngst $0.00
+  text         |Hat Sales: 3337
+  item         |TayFea $0.29
+  total        |Totals $14.16 i
+  text         |' Sold Iteas: / 4
+  text         |.
+  text         |Pald:
+  tender       |VISA Mas
+  text         |aveccocooees TAK/Pad QUMAMTY sseesece totes
+  tax          |Nace Rate sTaxed Aat. Tax dat.
+  tax_summary  |KING, COUNT 3.10%- ¢° 13,00 9.09
+  item         |MASHLAGTOR, 6:50." pe 0.20
+  total        |7 ¢_ tangas Tota) $0.28
+  text         |Purchass $1416 |
+  text         |—_ o—~~neetZhew
+  text         |rd vA ee eV
+  text         |mo TT
+  text         |eee tm
+  text         |/ TT @ C2 awe :
+  text         |ei 8
+  text         |: ‘«@
+  meta         |Thanks for tre at 4 ‘.
+  text         |ORS, We Eloy Marka
+  text         |q |
+  text         |oe
+
+fields
+  store_name       'FOODS'
+  purchase_date    None
+  subtotal         13.0
+  tax_total        None
+  discount_total   None
+  receipt_total    7.0
+  total_strength   'weak'
+  items_total      10.18
+  payment_total    None
+  line_item_gap    -3.18
+  currency         'USD'
+  missing          ['date']
+  unclear          ['tax']
+  review_fields    ['date', 'items', 'subtotal', 'tax', 'total']
+items
+      3.00  qty=1.0   |Food/Devar Dn 06 CASY CARROTS  (name 57.2, price 28.0, review=True)
+      2.59  qty=1.0   |WH JALAPENO HUMHUS  (name 78.5, price 85.0, review=False)
+      4.59  qty=1.0   |LVBIS SWEETFIRE BEETS  (name 55.5, price 59.0, review=False)
+sections
+  store        ok          
+  date         absent      no purchase date was printed in view
+  items        ok          
+  subtotal     ok          
+  tax          unreadable  a tax line is printed but no amount could be read
+  total        ok          
+  payment      ok          
+  tax summary  ok          
+validation
+  ok    total_found        final total read as 7.00
+  warn  items_vs_subtotal  items add up to 10.18 but the printed subtotal is 13.00 (-2.82) — a line may be missing or unread
+  warn  total_arithmetic   total 7.00 does not equal subtotal 13.00 + tax 0.00 − discount 0.00 (-6.00)
+  ok    items_found        3 product lines with prices
+  warn  lines_add_up       items, discount and tax do not reach the total; -3.18 is unaccounted for
+  ok=False needs_confirmation=True
+confidence.total {'level': 'low', 'reason': 'the total was inferred from a weak total line'}
+
+==============================================================================
+STAGE 7  ground truth comparison
+==============================================================================
+expected strings, in the text the parser was actually given:
+pipeline raw text: 5/12 expected strings present
+  missing: WHOLE, MARKET, 3.29, 4.99, 13.87, Items, 90.23
+variant 'adaptive' raw psm 6: 5/12 expected strings present
+  missing: WHOLE, MARKET, 3.29, 4.99, 13.87, Items, 90.23
+variant 'otsu' raw psm 6: 6/12 expected strings present
+  missing: WHOLE, MARKET, 3.29, 13.87, Items, 90.23
+variant 'grey' raw psm 6: 8/12 expected strings present
+  missing: WHOLE, MARKET, 0.29, 90.23
+
+field by field
+  DIFF store_name       read='FOODS' truth='WHOLE FOODS MARKET'
+  OK   purchase_date    read=None truth=None
+  DIFF subtotal         read=13.0 truth=13.87
+  DIFF discount_total   read=None truth=0.0
+  DIFF tax_total        read=None truth=0.29
+  DIFF receipt_total    read=7.0 truth=14.16
+  DIFF items count      read=3 truth=4
+  DIFF item prices      read=[2.59, 3.0, 4.59] truth=[2.59, 3.0, 3.29, 4.99]
+
+==============================================================================
+STAGE 8  reference experiment  (3x cubic, medianBlur 51, divide)
+==============================================================================
+img = cv2.imread(path); g = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
+up = cv2.resize(g, None, fx=3, fy=3, interpolation=cv2.INTER_CUBIC)
+bg = cv2.medianBlur(up, 51); flat = cv2.divide(up, bg, scale=255)
+
+--- reference config='--oem 1 --psm 4'
+image_to_string returned 555 characters, 41 lines
+---8<--- reference raw text ---8<---
+{
+
+4
+
+WHOLE
+FOODS,
+
+Ghiaiwype yee
+Awarioa’y Nealthiaat Greoary Stare”
+
+Food/Beverage
+
+GRAWY OG BABY CARROTS $3.29
+WEM JALAPENO HUMMUS $2.59 F
+LVBIS SWEETFIRE BEETS $4.99 F
+you! OLTOX TEA
+1 8 2 for $6.00 $3.00 T
+Subtotal: $13.87
+Total Savings: $0.00
+Net Sales: $13.87
+Tax/Fee $0.29
+Total: $)4.16
+Sold Items: 4
+Paid: ;
+VISA $14.10
+. ~ Tax/Fee Summary seers ere
+Name Rate Taxed Amt. Tax Ant,
+KING, COUNT 3.10 3,00 0,09
+WASHINGTON, 6,50 3,00 0.20
+
+Tax/Fee Total:
+
+Purchasa $ = 14,36
+
+Thanks for shopping at W
+Who leFoodsMark
+
+$0.29
+
+Wle Foods ,
+at com market
+
+---8<--- end reference raw text ---8<---
+expected strings in this text:
+reference psm 4: 10/12 expected strings present
+  missing: 14.16, 90.23
+
+--- reference config='--oem 1 --psm 6'
+image_to_string returned 521 characters, 24 lines
+---8<--- reference raw text ---8<---
+Awwaricay Nealthiat Greoary Stare®
+Food/Beverage
+GRAWY OG BABY CARROTS $3.29 f
+WEM JALAPENO HUMMUS $2.59 F
+LVBIS SWEETFIRE BEETS $4.99 F
+you! OLTOX TEA
+1 8 2 for $6.00 $3.00 1
+Subtotal: $13.87
+Total Savings: $0.00
+Net Sales: $13.87
+Tax/Fee $0.29
+Total; $)4.16
+Sold Items: 4
+Paid: ;
+VISA $4.16
+~-e<wess= Tax/Fee Summary ssersrtr nt
+Name Rate Taxed Amt. Tax Ant,
+KING, COUNT 3.10 3,00 0,09
+WASHINGTON, 6,50 3,00 0.20
+Tax/Fee Total: $0.29
+Purchase = $ 14.36
+Thanks for shopping at Who) R
+{ WholeFoodsMarket 0 Foods Market
+4
+
+---8<--- end reference raw text ---8<---
+expected strings in this text:
+reference psm 6: 10/12 expected strings present
+  missing: 14.16, 90.23

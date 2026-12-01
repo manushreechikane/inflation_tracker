@@ -220,8 +220,14 @@ def _ocr_page(image: Image.Image) -> tuple[list[OcrLine], imaging.Prepared]:
     return best_lines, prepared
 
 
-def ocr_document_from_bytes(file_name: str, data: bytes) -> dict:
-    """OCR one upload and return its lines together with what was corrected."""
+def ocr_document_from_bytes(
+    file_name: str, data: bytes, vision_reader=None
+) -> dict:
+    """OCR one upload and return its lines together with what was corrected.
+
+    Passing a vision reader attaches its reading as ``document["vision"]``; the
+    lines stay the on-device ones, so every existing caller is unaffected.
+    """
     suffix = Path(file_name).suffix.lower()
     if suffix not in ALLOWED_EXTENSIONS:
         raise ValueError("Supported formats: JPG, PNG, and PDF")
@@ -253,7 +259,13 @@ def ocr_document_from_bytes(file_name: str, data: bytes) -> dict:
     lines, prepared = _ocr_page(image)
     meta = prepared.meta
     meta["notes"] = orientation_notes + meta["notes"]
-    return {"name": file_name, "lines": lines, "meta": meta, "pages": 1}
+    document = {"name": file_name, "lines": lines, "meta": meta, "pages": 1}
+    if vision_reader is not None:
+        try:
+            document["vision"] = vision_reader.read(data)
+        except Exception:  # a reader must never take the app down
+            document["vision"] = None
+    return document
 
 
 def ocr_lines_from_bytes(file_name: str, data: bytes) -> list[OcrLine]:
@@ -1808,8 +1820,15 @@ def merge_ocr_lines(groups: list[list[OcrLine]]) -> list[OcrLine]:
     return merged
 
 
-def parse_receipt_images(files: list[tuple[str, bytes]]) -> dict:
-    """Read one or more photos of the same receipt and parse the union."""
+def parse_receipt_images(
+    files: list[tuple[str, bytes]], vision_reader=None
+) -> dict:
+    """Read one or more photos of the same receipt and parse the union.
+
+    The on-device reader always runs: it is the fallback when a vision reader is
+    configured but fails, and the cross-check when it succeeds. A vision reader
+    is only passed in when the person opted in for this receipt.
+    """
     if not files:
         return parse_receipt_lines([])
 
@@ -1843,6 +1862,61 @@ def parse_receipt_images(files: list[tuple[str, bytes]]) -> dict:
     ]
     parsed["photo_notes"] = notes
     parsed["photo_count"] = len(documents)
+
+    if vision_reader is not None:
+        return _parse_with_vision(files, parsed, vision_reader)
+    return parsed
+
+
+def _parse_with_vision(files: list[tuple[str, bytes]], on_device: dict, reader) -> dict:
+    """Prefer the vision reading, but never lose the on-device result."""
+    if len(files) > 1:
+        on_device.setdefault("photo_notes", []).append(
+            "the AI reader reads one photo at a time; this receipt was read by the "
+            "on-device reader from " f"{len(files)} photos"
+        )
+        return on_device
+    name, blob = files[0]
+    if name.lower().endswith(".pdf"):
+        on_device.setdefault("photo_notes", []).append(
+            "the AI reader takes a photo, not a PDF; this receipt was read on device"
+        )
+        return on_device
+
+    try:
+        payload = reader.read(blob)
+    except Exception as exc:  # a reader must never take the app down
+        payload = None
+        on_device.setdefault("photo_notes", []).append(
+            f"the AI reader failed ({exc.__class__.__name__}); read on device instead"
+        )
+        return on_device
+
+    if payload is None:
+        on_device.setdefault("photo_notes", []).append(
+            "the AI reader returned nothing usable; read on device instead"
+        )
+        return on_device
+
+    from modules.receipt_processing.vision_reconcile import to_parsed
+
+    parsed = to_parsed(payload, tesseract=on_device)
+    parsed["photo_notes"] = (
+        list(on_device.get("photo_notes") or []) + list(parsed["photo_notes"])
+    )
+    # Saved alongside the reading so a disagreement can be examined later.
+    parsed["on_device_reading"] = {
+        "store_name": on_device.get("store_name"),
+        "items": [
+            {"name": item.get("ocr_product_name"), "price": item.get("ocr_total_price")}
+            for item in on_device.get("items") or []
+        ],
+        "subtotal": on_device.get("subtotal"),
+        "tax_total": on_device.get("tax_total"),
+        "discount_total": on_device.get("discount_total"),
+        "receipt_total": on_device.get("receipt_total"),
+        "validation_ok": (on_device.get("validation") or {}).get("ok"),
+    }
     return parsed
 
 
