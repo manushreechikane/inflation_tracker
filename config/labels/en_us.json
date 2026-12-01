@@ -1,0 +1,56 @@
+{
+  "name": "English (US)",
+  "locale": "en-US",
+  "currencies": ["USD"],
+  "roles": {
+    "SUBTOTAL": [
+      "subtotal", "sub total", "sub-total", "merchandise", "net sales",
+      "net total", "item total", "items total", "total before tax",
+      "balance before tax", "food total"
+    ],
+    "TAX": [
+      "tax", "sales tax", "state tax", "city tax", "county tax", "local tax",
+      "tax fee", "tax/fee", "tax and fee", "excise tax", "bottle deposit"
+    ],
+    "TAX_TOTAL": [
+      "total tax", "tax total", "total taxes", "tax/fee total", "tax fee total",
+      "fee total", "total tax collected"
+    ],
+    "TAX_TABLE": [
+      "tax summary", "tax breakdown", "tax detail", "tax details",
+      "tax/fee summary", "tax fee summary", "tax analysis", "rate summary"
+    ],
+    "TOTAL": [
+      "total", "grand total", "amount due", "balance due", "total due",
+      "total amount", "total paid", "net amount", "amount payable",
+      "to pay", "total sale", "cash total"
+    ],
+    "DISCOUNT": [
+      "discount", "discounts", "savings", "total savings", "you saved",
+      "coupon", "coupons", "member savings", "promo", "promotion",
+      "markdown", "reduced", "special price", "loyalty savings"
+    ],
+    "TENDER": [
+      "cash", "card", "credit", "debit", "visa", "mastercard", "master card",
+      "amex", "discover", "ebt", "change", "change due", "paid", "payment",
+      "tender", "tendered", "refund", "return", "store credit", "gift card"
+    ],
+    "ITEM_COUNT": [
+      "items sold", "items", "item count", "count", "qty", "quantity",
+      "units", "pieces", "articles", "lines"
+    ],
+    "HEADER": [
+      "store", "store #", "member", "cashier", "operator", "term", "terminal",
+      "date", "time", "auth", "approval", "register", "transaction", "receipt",
+      "invoice", "order", "table", "server", "lane"
+    ],
+    "FOOTER": [
+      "thank you", "thanks for shopping", "thank you for shopping",
+      "tell us how we did", "survey", "visit again", "www.", "http",
+      "feedback", "welcome", "open 7 days", "return policy"
+    ]
+  },
+  "unit_price_labels": ["@", "ea", "each", "per lb", "/lb", "per kg", "/kg", "x"],
+  "quantity_prefixes": ["x", "@"],
+  "currency_marks": ["$", "US$", "USD"]
+}

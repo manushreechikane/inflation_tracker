@@ -1,0 +1,25 @@
+{
+  "note": "Generic chain names used only to raise or lower store-name confidence. A name here is never required: an unknown shop is still read.",
+  "US": [
+    "whole foods market", "trader joe's", "safeway", "kroger", "costco",
+    "walmart", "target", "publix", "albertsons", "wegmans", "sprouts farmers market",
+    "aldi", "lidl", "h-e-b", "meijer", "stop & shop", "food lion", "giant",
+    "shoprite", "randalls", "vons", "pavilions", "ralphs", "fred meyer",
+    "king soopers", "smith's", "fry's", "dillons", "harris teeter",
+    "bristol farms", "erewhon", "fresh market", "natural grocers", "winco",
+    "sam's club", "bj's wholesale", "dollar general", "family dollar"
+  ],
+  "IN": [
+    "bigbasket", "big basket", "dmart", "d mart", "reliance fresh",
+    "reliance smart", "more supermarket", "spencer's", "spencers retail",
+    "nilgiris", "nature's basket", "star bazaar", "star market", "easyday",
+    "easy day", "vishal mega mart", "met cash", "hypercity", "rati",
+    "shree ganesh kirana", "kirana", "apna bazar", "ratnadeep", "spar",
+    "foodhall", "zepto", "blinkit", "instamart", "jiomart", "licious"
+  ],
+  "UK": [
+    "tesco", "sainsbury's", "asda", "morrisons", "waitrose", "aldi uk",
+    "lidl uk", "co-op", "coop", "iceland", "marks & spencer", "m&s",
+    "ocado", "booths", "whole foods market uk"
+  ]
+}

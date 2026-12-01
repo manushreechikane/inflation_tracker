@@ -1,0 +1,58 @@
+{
+  "name": "English (India)",
+  "locale": "en-IN",
+  "currencies": ["INR"],
+  "roles": {
+    "SUBTOTAL": [
+      "subtotal", "sub total", "sub-total", "net amount", "net sales",
+      "taxable amount", "taxable value", "amount before tax", "bill amount",
+      "gross amount", "merchandise value"
+    ],
+    "TAX": [
+      "tax", "gst", "cgst", "sgst", "igst", "utgst", "cess", "vat",
+      "service tax", "tax amount", "gst amount", "cgst amount", "sgst amount",
+      "igst amount", "tax payable"
+    ],
+    "TAX_TOTAL": [
+      "total tax", "tax total", "total gst", "gst total", "total cgst",
+      "total sgst", "total igst", "total vat", "tax payable total"
+    ],
+    "TAX_TABLE": [
+      "tax summary", "tax breakdown", "gst summary", "gst breakup",
+      "tax details", "hsn summary", "rate wise tax", "tax analysis",
+      "gst details", "tax slab"
+    ],
+    "TOTAL": [
+      "total", "grand total", "bill total", "net payable", "amount payable",
+      "amount due", "balance due", "total payable", "total amount",
+      "invoice total", "round off total", "to pay", "net amount payable"
+    ],
+    "DISCOUNT": [
+      "discount", "discounts", "savings", "you saved", "coupon", "promo",
+      "offer", "scheme", "markdown", "reduced", "bill discount",
+      "special discount", "loyalty discount", "instant discount"
+    ],
+    "TENDER": [
+      "cash", "card", "credit", "debit", "upi", "paytm", "phonepe", "gpay",
+      "bhim", "netbanking", "wallet", "change", "paid", "payment", "tender",
+      "tendered", "refund", "return", "credit note", "amount paid"
+    ],
+    "ITEM_COUNT": [
+      "items", "item count", "count", "qty", "quantity", "units", "pieces",
+      "nos", "pcs", "articles", "lines", "total items"
+    ],
+    "HEADER": [
+      "store", "gstin", "hsn", "invoice", "bill no", "bill number", "date",
+      "time", "cashier", "counter", "terminal", "receipt", "order", "table",
+      "fssai", "licence", "license", "phone", "mobile", "tel"
+    ],
+    "FOOTER": [
+      "thank you", "thanks for shopping", "visit again", "please visit again",
+      "survey", "feedback", "www.", "http", "welcome", "goods once sold",
+      "exchange within"
+    ]
+  },
+  "unit_price_labels": ["@", "ea", "each", "per kg", "/kg", "per gm", "/gm", "x", "rs"],
+  "quantity_prefixes": ["x", "@"],
+  "currency_marks": ["₹", "Rs", "Rs.", "INR"]
+}

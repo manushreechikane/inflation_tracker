@@ -34,7 +34,7 @@ from config.constants import (
     RECEIPT_KEYWORDS,
     VOLUME_UNITS,
 )
-from modules.receipt_processing import imaging
+from modules.receipt_processing import imaging, ocr_runtime
 
 
 # --------------------------------------------------------------------------- #
@@ -62,12 +62,23 @@ def sha256_bytes(data: bytes) -> str:
 
 
 def _configure_tesseract() -> None:
-    if settings.TESSERACT_CMD:
-        pytesseract.pytesseract.tesseract_cmd = settings.TESSERACT_CMD
+    """Point Tesseract at the configured binary and bundled language data."""
+    ocr_runtime.configure()
+
+
+def _resolve_config(config: str | None) -> str:
+    """Fill in the pinned engine mode and language data around a page mode."""
+    if not config:
+        return ocr_runtime.format_config(6)
+    if "--oem" in config and "--tessdata-dir" in config:
+        return config
+    match = re.search(r"--psm\s+(\d+)", config)
+    psm = int(match.group(1)) if match else 6
+    return ocr_runtime.format_config(psm)
 
 
 def _lines_from_variant(
-    image: Image.Image, config: str = "--psm 6"
+    image: Image.Image, config: str | None = None
 ) -> list[OcrLine]:
     """Read one prepared image into rows of words.
 
@@ -79,7 +90,7 @@ def _lines_from_variant(
     return _read_lines(image, config)
 
 
-def _read_lines(image: Image.Image, config: str = "--psm 6") -> list[OcrLine]:
+def _read_lines(image: Image.Image, config: str | None = None) -> list[OcrLine]:
     """Rebuild lines from word boxes instead of trusting Tesseract's blocks.
 
     ``--psm 6`` keeps the page as one column, but Tesseract's own line grouping
@@ -89,7 +100,7 @@ def _read_lines(image: Image.Image, config: str = "--psm 6") -> list[OcrLine]:
     """
     _configure_tesseract()
     data = pytesseract.image_to_data(
-        image, config=config, output_type=pytesseract.Output.DICT
+        image, config=_resolve_config(config), output_type=pytesseract.Output.DICT
     )
     words = []
     for index, word in enumerate(data.get("text", [])):
@@ -543,7 +554,7 @@ _TAX = re.compile(
     re.I,
 )
 # A tax breakdown restates the tax; it is not another tax to add to the bill.
-# Whole Foods prints both "Tax/fee: 0.29" and "Tax/fee Total: 0.29", and adding
+# A till may print both "Tax/fee: 1.00" and "Tax/fee Total: 1.00", and adding
 # the two together doubles the tax on an otherwise clean receipt.
 _TAX_RESTATE = re.compile(
     r"\b(total\s*tax|tax\s*(?:[/&]\s*fee\s*)?total|fee\s*total|"
@@ -585,7 +596,7 @@ _META_LINE = re.compile(
 )
 _DATE_LIKE = re.compile(r"\b\d{1,2}[-/.]\d{1,2}[-/.]\d{2,4}\b|\b20\d{2}[-/.]\d{1,2}[-/.]\d{1,2}\b")
 _CURRENCY = re.compile(r"[₹$]|\brs\.?\b|\binr\b", re.I)
-# An item code printed in front of a description ("100234 AASHIRVAAD ATTA").
+# An item code printed in front of a description ("100234 DESCRIPTION HERE").
 _ITEM_CODE = re.compile(r"^\s*(?:\d{5,14}|[A-Z]{0,2}\d{4,})\s*(?:[-=:*#|]\s*)?")
 # A header line that is an address rather than the shop's name.
 _ADDRESS = re.compile(
@@ -754,7 +765,7 @@ _MONEY_WORDS = {
 def _resembles(text: str, words: tuple[str, ...], threshold: float = 0.8) -> bool:
     """A word a tired print or a soft photo turned into a near-miss.
 
-    "TOTRL 14.16" is still the total: one damaged letter must not turn a money
+    "TOTRL 9.99" is still the total: one damaged letter must not turn a money
     row into a product just because it kept its price.
     """
     for token in re.findall(r"[a-z]{4,}", text.lower()):
@@ -1238,7 +1249,7 @@ def _choose_total(
 def _bare_amount_below(lines: list[OcrLine], index: int) -> float | None:
     """The amount a till printed on the line under its label.
 
-    A soft photo often splits "SUBTOTAL 13.87" into "SUBTOTAL" and "13.87".
+    A soft photo often splits "SUBTOTAL 9.99" into "SUBTOTAL" and "9.99".
     The amount belongs to the label directly above it, and to nothing else.
     """
     if index + 1 >= len(lines):
@@ -1327,7 +1338,7 @@ def _financial_lines(lines: list[OcrLine], items_total: float) -> dict:
     )
 
     # A figure that cannot belong to this bill is not a reading: a lost decimal
-    # point turns 13.87 into 1387, and a tax larger than the total is not tax.
+    # point turns 9.99 into 999, and a tax larger than the total is not tax.
     # Drop it so the field is reported as unreadable instead of saved wrong.
     if total is not None:
         ceiling = max(float(total), float(items_total or 0.0))

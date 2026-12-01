@@ -24,6 +24,11 @@ DATABASE_URL = f"sqlite:///{(DATA_DIR / 'inflationlens.db').as_posix()}"
 BLS_API_KEY = os.getenv("BLS_API_KEY", "")
 TESSERACT_CMD = os.getenv("TESSERACT_CMD", "")
 POPPLER_PATH = os.getenv("POPPLER_PATH", "")
+# Language data to read receipts with. Empty means the traineddata bundled in
+# modules/receipt_processing/data, so a host's own package cannot change a read.
+TESSDATA_DIR = os.getenv("TESSDATA_DIR", "")
+# Show the OCR debug panel. Also settable as st.secrets["DEBUG_OCR"].
+DEBUG_OCR = os.getenv("DEBUG_OCR", "").strip().lower() in {"1", "true", "yes"}
 
 DEFAULT_COUNTRY = os.getenv("DEFAULT_COUNTRY", "IN")
 DEFAULT_CURRENCY = os.getenv("DEFAULT_CURRENCY", "INR")

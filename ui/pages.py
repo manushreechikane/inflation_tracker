@@ -24,6 +24,7 @@ from modules.analytics.analytics import (
     store_spread,
 )
 from modules.external_data.cpi import BLS_SERIES, fetch_bls, parse_cpi_csv
+from modules.receipt_processing.ocr_runtime import debug_snapshot
 from modules.receipt_processing.receipt_processor import (
     parse_pack,
     parse_receipt_images,
@@ -206,6 +207,66 @@ def _parse_cached(files: tuple[tuple[str, bytes], ...]) -> dict:
     return parse_receipt_images(list(files))
 
 
+def _debug_enabled() -> bool:
+    """The OCR debug panel is for whoever runs the app, never for a visitor."""
+    if settings.DEBUG_OCR:
+        return True
+    try:
+        return bool(st.secrets.get("DEBUG_OCR", False))
+    except Exception:  # no secrets file configured
+        return False
+
+
+@st.cache_data(show_spinner=False)
+def _debug_cached(name: str, blob: bytes) -> dict:
+    return debug_snapshot(name, blob)
+
+
+def _render_debug(payloads: list[tuple[str, bytes]]) -> None:
+    """Engine fingerprint and every reading, so a bad read can be traced."""
+    with st.expander("OCR debug (DEBUG_OCR)"):
+        for name, blob in payloads:
+            if name.lower().endswith(".pdf"):
+                st.caption(f"{name}: PDF pages are not included in the debug panel.")
+                continue
+            try:
+                snapshot = _debug_cached(name, blob)
+            except Exception as exc:  # pragma: no cover - debug must not crash
+                st.error(f"Debug snapshot failed for {name}: {exc}")
+                continue
+            environment = snapshot["environment"]
+            data = environment["traineddata"]
+            st.markdown(f"**{name}** — {snapshot['bytes']} bytes, sha256 `{snapshot['sha256'][:16]}…`")
+            st.dataframe(pd.DataFrame([
+                {"Setting": "Tesseract", "Value": environment["tesseract"]},
+                {"Setting": "Engine mode", "Value": environment["engine_mode"]},
+                {"Setting": "OpenCV", "Value": environment["opencv"]},
+                {"Setting": "pytesseract", "Value": environment["pytesseract"]},
+                {"Setting": "eng.traineddata", "Value": (
+                    f"{data['bytes'] / 1_000_000:.1f} MB"
+                    + (" (bundled)" if data["bundled"] else " (host)")
+                    if data["bytes"] else "not found"
+                )},
+                {"Setting": "Prepared size", "Value": " × ".join(
+                    str(value) for value in snapshot["prepared_size"])},
+            ]), hide_index=True, use_container_width=True)
+            for note in snapshot.get("notes") or []:
+                st.caption(f"· {note}")
+            for variant in snapshot["variants"]:
+                st.markdown(
+                    f"`{variant['variant']}` — {variant.get('lines', 0)} line(s), "
+                    f"total {variant.get('total')}"
+                )
+                if variant.get("error"):
+                    st.error(variant["error"])
+                    continue
+                st.code(variant.get("raw_text", ""), language="text")
+                st.dataframe(
+                    pd.DataFrame(variant.get("roles") or []),
+                    hide_index=True, use_container_width=True,
+                )
+
+
 def _reading_word(*scores) -> str:
     """A word, not a percentage: a number would imply a precision OCR lacks."""
     measured = [float(score) for score in scores if score is not None]
@@ -275,6 +336,9 @@ def page_scan() -> None:
     except Exception as exc:
         st.error(f"Could not read that receipt: {exc}")
         parsed = parse_receipt_lines([])
+
+    if _debug_enabled():
+        _render_debug(payloads)
 
     confidence = parsed["confidence"]
     validation = parsed["validation"]
