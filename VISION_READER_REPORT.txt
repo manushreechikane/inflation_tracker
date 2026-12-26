@@ -1,0 +1,301 @@
+================================================================================
+INFLATIONLENS - VISION READER: CHANGE REPORT
+================================================================================
+
+Branch          : feat/vision-reader
+Base (main)     : 5ca44d0
+Head            : dd73483 (plus this report)
+Report date     : 2026-12-01
+Status          : code complete, all tests green, NOT merged to main.
+                  The live AI read has NOT been run yet (no API key available
+                  in the build environment). See section 9.
+
+WHAT THIS WORK ADDS, IN ONE PARAGRAPH
+--------------------------------------
+The app can now read a receipt with a vision AI model (Google Gemini) when
+the owner ticks a checkbox for that receipt. The image is sent to Google
+only when the box is ticked. The existing on-device reader (Tesseract)
+stays as it was: it is the default, the fallback when the AI fails, and a
+non-blocking cross-check of the AI's prices.
+
+--------------------------------------------------------------------------------
+1. REQUIREMENTS THIS WORK WAS BUILT TO
+--------------------------------------------------------------------------------
+R1.  Work lives on branch feat/vision-reader. Nothing is merged to main.
+R2.  All existing features and all existing tests stay green.
+R3.  Vision is opt-in per receipt through one unchecked checkbox:
+     "Read this receipt with AI - the image is sent to Google".
+R4.  Model name comes from st.secrets["GEMINI_MODEL"], key from
+     st.secrets["GEMINI_API_KEY"]. If either is missing, the checkbox is
+     hidden and the app reads on-device. It never crashes.
+R5.  Before the image is sent: fix EXIF rotation, strip metadata, shrink the
+     long side to at most 1600 px (never upscale), encode JPEG at quality 90.
+R6.  Request timeout is 30 s. Output must be strict JSON. Non-conforming
+     output is rejected.
+R7.  A value the reader did not find stays blank. It is never set to 0 and
+     never set to today's date. Nothing is silently guessed or repaired.
+R8.  Allowed UI changes only: the checkbox, one privacy sentence, the
+     "Read" column shows "AI" for vision rows, money fields may be blank.
+R9.  Tests mock every network response. No test touches the internet.
+     A damaged receipt may never come back as ok.
+R10. Production code holds no receipt-specific strings (enforced by
+     tests/test_no_fixture_strings.py).
+
+--------------------------------------------------------------------------------
+2. COMMITS ON THIS BRANCH (oldest first)
+--------------------------------------------------------------------------------
+1883de1  Measure the receipt pipeline before changing it
+         Adds an eval harness so the reader can be scored before and after
+         a change: tests/eval/{metrics,degrade,dataset}.py,
+         tools/eval_receipts.py, tools/render_eval_sources.py,
+         docs/eval-baseline.md, 4 eval receipts with truth files.
+
+c0c979a  Make the OCR runtime observable before trusting it
+         Adds modules/receipt_processing/ocr_runtime.py and a DEBUG_OCR
+         debug panel: engine fingerprint (Tesseract version, traineddata
+         hash, image hash) and every reading, so a bad read can be traced.
+         Adds config/chains.json and config/labels/{en_in,en_us}.json.
+         Pins pytesseract / opencv / numpy / rapidfuzz in requirements.txt.
+
+63491a9  Read receipts with a vision model, with Tesseract as the cross-check
+         First working vision path (assistant's own reader). Superseded by
+         dd73483, which removes the assistant's reader.
+
+dd73483  Use the standalone vision reader, with the on-device cross-check kept
+         Replaces the reader with the owner's standalone vision_reader.py.
+         Moves all app glue into a new module, vision_adapter.py. Deletes
+         the old reconcile module. Rewrites the tests and the live-check
+         tool for the new reader.
+
+(this report)  Adds VISION_READER_REPORT.txt.
+
+--------------------------------------------------------------------------------
+3. FILES ADDED
+--------------------------------------------------------------------------------
+modules/receipt_processing/vision_reader.py      (new, the reader)
+modules/receipt_processing/vision_adapter.py     (new, app glue)
+modules/receipt_processing/ocr_runtime.py        (new, engine fingerprint)
+config/chains.json                               (new, chain names)
+config/labels/en_in.json, en_us.json             (new, label synonyms)
+tests/eval/__init__.py, dataset.py, degrade.py, metrics.py  (new)
+tests/eval/receipts/*.png, *.truth.json, manifest.csv       (new fixtures)
+tests/test_eval_metrics.py                       (new)
+tests/test_ocr_runtime.py                        (new)
+tests/test_no_fixture_strings.py                 (new)
+tests/test_vision_reader.py                      (new)
+tools/eval_receipts.py                           (new)
+tools/render_eval_sources.py                     (new)
+tools/vision_live_check.py                       (new)
+docs/eval-baseline.md                            (new)
+tests/fixtures/receipts/whole_foods_01.jpg       (new photo fixture)
+tests/fixtures/receipts/whole_foods_01.expected.json (ground truth)
+tests/fixtures/receipts/whole_foods_01.diag.log  (new)
+VISION_READER_REPORT.txt                         (this file)
+
+--------------------------------------------------------------------------------
+4. FILES CHANGED
+--------------------------------------------------------------------------------
+modules/receipt_processing/receipt_processor.py
+  - parse_receipt_images(files, vision_reader=None) accepts an optional
+    reader. With no reader the behaviour is exactly the old behaviour.
+  - ocr_document_from_bytes(file_name, data, vision_reader=None) passes the
+    reader down.
+  - _parse_with_vision(files, on_device, reader) is the new path. It calls
+    reader.read(bytes) and builds the app payload from the returned
+    VisionResult. It stores the on-device reading under "on_device_reading".
+  - If the AI result has status "error" or is None, the app falls back to
+    the on-device reading and writes the reader's error text into
+    photo_notes. No exception reaches the UI.
+
+modules/receipt_processing/vision_adapter.py  (new)
+  - ConfiguredReader: wraps the reader's read_receipt() with the key and
+    model from secrets.
+  - reader_from_secrets(mapping) / reader_from_streamlit(): build a reader,
+    or return None when either GEMINI_MODEL or GEMINI_API_KEY is missing.
+  - is_configured(): True only when both secrets exist.
+  - to_parsed(result, tesseract=None): maps a VisionResult to the app's
+    receipt dict, and merges the app-wide validation block.
+  - price_disagreements(...): the non-blocking cross-check (see section 6).
+
+ui/pages.py
+  - _parse_cached(files, use_vision=False): passes a reader only when the
+    box is ticked.
+  - Checkbox "Read this receipt with AI - the image is sent to Google",
+    shown only when vision_configured() is true. Default: unchecked.
+  - One privacy sentence under the checkbox.
+  - Money fields with no read value stay blank instead of 0.
+  - The "Read" column shows "AI" for rows that came from the model.
+  - Validation block: warn checks show theme.alert, info checks show a
+    plain caption (theme.note) and never block.
+  - DEBUG_OCR panel: shown only when DEBUG_OCR is on in settings or
+    st.secrets. A visitor never sees it.
+
+config/settings.py
+  - TESSDATA_DIR: optional folder for a different traineddata. Empty means
+    the trained data bundled in the package is used.
+  - DEBUG_OCR: True when env var DEBUG_OCR is 1/true/yes.
+
+requirements.txt
+  - numpy>=1.26,<3
+  - pytesseract==0.3.13   (was >=0.3.10)
+  - opencv-python-headless==4.12.0.88   (was >=4.9)
+  - rapidfuzz==3.14.6     (new, item-name fuzzy matching)
+
+.gitignore
+  - artifacts/   (eval run output; regenerate with tools/eval_receipts.py)
+
+deleted: modules/receipt_processing/vision_reconcile.py
+  - The old cross-check module from commit 63491a9. Its job now lives in
+    vision_adapter.price_disagreements().
+
+--------------------------------------------------------------------------------
+5. HOW THE AI READ WORKS (step by step)
+--------------------------------------------------------------------------------
+1.  The owner uploads a photo or PDF, then ticks the checkbox.
+2.  reader_from_streamlit() reads GEMINI_API_KEY and GEMINI_MODEL from
+    st.secrets. Missing one -> no reader -> on-device path, box hidden.
+3.  prepare_image(image_bytes):
+      - apply EXIF rotation (ImageOps.exif_transpose),
+      - drop metadata (a new image is built from pixels only),
+      - resize so the long side is at most 1600 px; never upscale,
+      - encode JPEG, quality 90.
+4.  The prompt asks for a strict JSON object with the receipt fields.
+    The call is POST to the Gemini generateContent endpoint with the key
+    in the x-goog-api-key header, timeout 30 s.
+5.  The JSON reply is parsed strictly. If it does not parse or does not
+    match the schema, the result is an error. A damaged reading is never
+    marked ok.
+6.  reconcile() runs 5 internal checks on the answer:
+      items_vs_subtotal, subtotal_tax_total, payment_vs_total,
+      item_count, tax_breakdown.
+7.  to_app_fields() (the only function changed from the owner's file) maps
+    the answer to app keys:
+      - "date" (text) -> purchase_date as a real date object, or None,
+      - discount_total is made positive with abs(), because the app's check
+        subtracts it.
+8.  vision_adapter.to_parsed() merges the result with the validation block.
+    Check status pass/fail/na is shown as ok/warn/info.
+9.  If the read failed (status "error" or None) the app shows the on-device
+    result and puts the reason in photo_notes, e.g.
+    "HTTP 400 API key not valid. Please pass a valid API key."
+
+--------------------------------------------------------------------------------
+6. THE SWAPPED-PRICE CROSS-CHECK (non-blocking)
+--------------------------------------------------------------------------------
+The old Tesseract check for swapped line prices is kept, but it never
+changes a value.
+
+- It lives in vision_adapter.price_disagreements(), not in vision_reader.py,
+  so the owner's file stays as written.
+- Item names are matched with rapidfuzz; a name pair needs a score of 0.70
+  or more to count as the same product.
+- The check only runs when the on-device reading is itself clean
+  (validation.ok is true). Reason: on the real photo the on-device reader
+  misreads 4.59 as 4.99 and the total as 7.0. Without this gate the check
+  would flag a correct AI read.
+- Output: one info check "prices_agree_with_on_device" plus per-row
+  "needs_review". It never changes ok, never changes flags, never changes
+  a number. The UI shows it as a caption, not as an alert.
+
+--------------------------------------------------------------------------------
+7. LIMITS KEPT ON PURPOSE
+--------------------------------------------------------------------------------
+- Missing values stay blank. No default of 0, no today's date.
+- The model can fail; the app then behaves exactly as before this branch.
+- The checkbox is per receipt and is never remembered between receipts.
+- The AI answer is never "repaired" by code.
+- tests/test_no_fixture_strings.py fails the build if a receipt-specific
+  string (for example a price or a shop name from a fixture) appears in
+  app.py, modules/, ui/ or config/.
+
+--------------------------------------------------------------------------------
+8. TESTS
+--------------------------------------------------------------------------------
+Run from the repo root (Tesseract must be on PATH, or set TESSERACT_CMD):
+
+  pytest -q
+
+Last run on this branch:
+  - Full suite:            196 passed in 166.20 s
+  - tests/test_vision_reader.py alone: 29 passed (23 from the owner's file
+    + 6 app-level tests)
+  - The 6 app-level tests cover: checkbox off = on-device only; checkbox on
+    = AI values; AI error = fallback to on-device plus the reason shown;
+    blank values stay blank; no check ever becomes "ok" on a damaged
+    reading; swapped prices are flagged but never overruled.
+  - No test makes a network call. All replies are stubbed.
+
+Manual tools:
+  tools/eval_receipts.py       score the on-device reader on the eval set
+  tools/render_eval_sources.py rebuild the synthetic eval receipt images
+  tools/vision_live_check.py   one live call against the real API, with an
+                               optional truth JSON to compare against
+
+--------------------------------------------------------------------------------
+9. WHAT IS PROVEN AND WHAT IS NOT
+--------------------------------------------------------------------------------
+PROVEN
+- Full test suite green (196 tests) on the branch.
+- Without secrets the app is unchanged: is_configured() is False, the
+  checkbox is hidden, and the real photo still reads on-device
+  (total 7.0, 3 items, ok = False, same as before).
+- With a stubbed model answer the same photo comes back from the AI path:
+  total 14.16, ok = True, date blank, all 5 internal checks ok.
+- The live endpoint is reachable and the request shape is accepted:
+  a call with a deliberately invalid key returned Google's own answer
+  "HTTP 400 API key not valid. Please pass a valid API key." That shows
+  the URL, the key header and the body reach the API, and that the error
+  text is what the note under the photo shows.
+
+NOT PROVEN (needs the owner's key or dashboard)
+- A successful live AI read. No valid GEMINI_API_KEY existed while this
+  work was done, so the model's real reply was never seen.
+- The deployed app running this branch. The Streamlit Cloud app has been
+  building main (5ca44d0), which has none of this code - that is why six
+  attempts gave the same screen (old caption "Those boxes show 0 so the
+  form works", tax/discount 0.00, Read column Low/Medium, no checkbox).
+- The checkbox and the new caption seen by eye in a browser. The build
+  environment could not render the Streamlit page (its preview proxy
+  blocks Streamlit's WebSocket with 403).
+
+--------------------------------------------------------------------------------
+10. HOW TO ENABLE IT ON STREAMLIT CLOUD
+--------------------------------------------------------------------------------
+1.  Run the live check from a PC first (about 2 minutes), with the key set:
+      set GEMINI_API_KEY=...
+      set GEMINI_MODEL=...
+      python tools\vision_live_check.py tests\fixtures\receipts\whole_foods_01.jpg
+    Expected: STATUS: verified  ok=True, subtotal 13.87, tax 0.29,
+    total 14.16, and five [pass] checks.
+2.  In Streamlit Cloud: Manage app -> Settings -> General -> Branch ->
+    feat/vision-reader -> Save -> Reboot. (If that choice is missing, the
+    alternative is to merge the branch on GitHub.)
+3.  Manage app -> Settings -> Secrets:
+      GEMINI_API_KEY = "..."
+      GEMINI_MODEL = "..."
+    Both names must be exact. One wrong or missing name hides the checkbox.
+    Do not put the key in the repository. Do not paste it into chat.
+4.  Reboot, upload the Whole Foods photo, tick the box.
+    Correct answer: items 3.29 / 2.59 / 4.99 / 3.00, subtotal 13.87,
+    tax 0.29, total 14.16, date empty, Read column = AI.
+5.  If the read fails, the note under the photo gives the reason:
+      400 = usually a wrong model name or bad request
+      403 = bad key, or a key with restrictions
+      404 = model name not found
+      429 = free-tier rate limit reached
+
+--------------------------------------------------------------------------------
+11. MEASURED BASELINE (on-device reader, before the AI work)
+--------------------------------------------------------------------------------
+From docs/eval-baseline.md. 4 receipts (2 US, 2 IN) x 13 conditions = 52
+reads. Clean photos: whole receipt correct 75% (3 of 4), total correct 75%,
+total coverage 100%, item names 84.6%, name character error rate 12.3%,
+quantity 100%, line price 92.9%, silently wrong total 0%.
+Bad conditions drop sharply: elastic distortion and a cut-off top give 0%
+correct receipts; perspective skew gives 50% correct with 25% silently
+wrong totals. Speed: median 4.09 s, p95 8.76 s, max 11.32 s per read.
+
+No accuracy figure exists for the AI reader yet. Its first number will come
+from the live check or the first photo read in the app.
+
+================================================================================
